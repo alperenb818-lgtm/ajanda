@@ -356,7 +356,7 @@ function importData(inp) {
 
 // ---------- GÜNCELLEME UYARISI ----------
 // Her yayında hem APP_VER hem version.json aynı sayıya yükseltilir.
-const APP_VER = "12";
+const APP_VER = "13";
 async function checkUpdate() {
   try {
     const { v } = await (await fetch("version.json?t=" + Date.now(), { cache: "no-store" })).json();
@@ -557,9 +557,15 @@ function linkLabel(u) {
 }
 const linkChips = e => (e.links || []).length ? `<div class="lks">${e.links.map(u => `<a class="lk" href="${esc(u)}" target="_blank" rel="noopener" onclick="event.stopPropagation()">🔗 ${esc(linkLabel(u))}</a>`).join("")}</div>` : "";
 function addLinkPrompt(id) {
-  const e = db.events.find(x => x.id === id), u = prompt("Link yapıştır (Drive, YouTube, Instagram…)");
-  if (!u) return; e.links = [...(e.links || []), ...parseLinks(u)]; save();
+  const e = db.events.find(x => x.id === id); if (!e) return;
+  openModal(`<h2>Link ekle</h2><div class="sub" style="margin:-8px 0 12px">${esc(e.title)}</div>
+  ${(e.links || []).map((u, i) => `<div class="job"><div class="bd"><a class="lk" href="${esc(u)}" target="_blank">🔗 ${esc(linkLabel(u))}</a> <span class="sub">${esc(u)}</span></div><button class="ib danger" title="Kaldır" onclick="rmLink('${id}',${i})">✕</button></div>`).join("")}
+  <div class="f" style="margin-top:10px"><label>Yeni link (birden fazlaysa her satıra bir tane)</label><textarea id="nl" rows="2" placeholder="https://drive.google.com/..."></textarea></div>
+  <div class="acts"><div></div><div class="row-c"><button class="btn2" onclick="closeModal()">Kapat</button><button class="btn" onclick="saveLinks('${id}')">Ekle</button></div></div>`);
+  setTimeout(() => $("#nl")?.focus(), 30);
 }
+function saveLinks(id) { const e = db.events.find(x => x.id === id), l = parseLinks($("#nl").value); if (!l.length) return $("#nl").focus(); e.links = [...(e.links || []), ...l]; closeModal(); save(); }
+function rmLink(id, i) { const e = db.events.find(x => x.id === id); e.links.splice(i, 1); save(); addLinkPrompt(id); }
 
 // ---------- MÜŞTERİ: AYLIK GRUPLAR VE PDF ----------
 function jobRow(e) {
