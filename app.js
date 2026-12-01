@@ -154,9 +154,8 @@ function vMusteri() {
   const ord = (db.settings?.clientOrder || []);
   const names = clientNames().filter(F[st.musteriF]).sort((a, b) => { const ia = ord.indexOf(norm(a)), ib = ord.indexOf(norm(b)); return (ia < 0 ? 1e9 : ia) - (ib < 0 ? 1e9 : ib); });
   return `<div class="top"><h1>Müşteriler</h1><button class="btn" onclick="editClient()">+ Müşteri ekle</button></div>
-  <div class="stats"><div class="stat"><div class="l">Bekleyen tahsilat</div><div class="v" style="color:var(--amb)">${tl(bekleyen)}</div></div>
-  <div class="stat"><div class="l">Bu ay tahsil edilen</div><div class="v" style="color:var(--grn)">${tl(buAy)}</div></div>
-  <div class="stat"><div class="l">Toplam tahsil edilen</div><div class="v">${tl(toplam)}</div></div></div>
+  <div class="stats"><div class="stat"><div class="l">Toplam alacağım (bekleyen tahsilat)</div><div class="v" style="color:var(--amb)">${tl(bekleyen)}</div></div>
+  </div>
   <div class="filters">${[["hepsi", "Hepsi"], ["no", "Borcu olanlar"], ["ok", "Ödemesi tamam"]].map(([k, l]) => `<button class="chip ${st.musteriF === k ? "on" : ""}" onclick="st.musteriF='${k}';render()">${l}</button>`).join("")}</div>
   ${names.length ? `<div data-sortlist="clients">${names.map(clientPanel).join("")}</div>` : `<div class="empty">Abdullah, Bayramlar Koleji gibi müşterilerini ekle. Her birine tıklayıp yaptığın işleri içine eklersin.</div>`}`;
 }
@@ -364,7 +363,7 @@ function importData(inp) {
 
 // ---------- GÜNCELLEME UYARISI ----------
 // Her yayında hem APP_VER hem version.json aynı sayıya yükseltilir.
-const APP_VER = "16";
+const APP_VER = "17";
 async function checkUpdate() {
   try {
     const { v } = await (await fetch("version.json?t=" + Date.now(), { cache: "no-store" })).json();
