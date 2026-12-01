@@ -125,3 +125,6 @@ main{flex:1;overflow:auto;padding:20px 24px 40px}
 .job:last-of-type{border-bottom:0}
 @media (max-width:760px){.cpb{padding-left:14px}}
 .cph .bd,.job .bd{flex:1;min-width:0}.cph .sub,.job .sub{color:var(--mu);font-size:12.5px}
+.upd{position:fixed;left:50%;transform:translateX(-50%);bottom:24px;z-index:20;display:flex;gap:14px;align-items:center;background:#1E2129;border:1px solid #3A3E48;border-radius:99px;padding:8px 8px 8px 16px;font-size:13.5px;box-shadow:0 8px 30px rgba(0,0,0,.5)}
+.upd b{background:var(--tx);color:var(--bg);border-radius:99px;padding:5px 14px;font-weight:600}
+@media (max-width:760px){.upd{bottom:calc(84px + env(safe-area-inset-bottom))}}

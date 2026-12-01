@@ -352,3 +352,27 @@ render();
 pull();
 if ("serviceWorker" in navigator && location.protocol !== "file:") navigator.serviceWorker.register("sw.js").then(r => r.update());
 navigator.serviceWorker?.addEventListener("controllerchange", () => { if (!window.__r) { window.__r = 1; location.reload(); } });
+
+// ---------- GÜNCELLEME UYARISI ----------
+// Her yayında hem APP_VER hem version.json aynı sayıya yükseltilir.
+const APP_VER = "6";
+async function checkUpdate() {
+  try {
+    const { v } = await (await fetch("version.json?t=" + Date.now(), { cache: "no-store" })).json();
+    if (v !== APP_VER && !$("#upd")) {
+      const b = document.createElement("button");
+      b.id = "upd"; b.className = "upd";
+      b.innerHTML = "<span>Güncelleme mevcut</span><b>Güncelle</b>";
+      b.onclick = async () => {
+        b.querySelector("b").textContent = "Güncelleniyor…";
+        if (window.caches) for (const k of await caches.keys()) await caches.delete(k);
+        const r = await navigator.serviceWorker?.getRegistration(); await r?.update();
+        location.reload();
+      };
+      document.body.appendChild(b);
+    }
+  } catch {}
+}
+checkUpdate();
+setInterval(checkUpdate, 5 * 60 * 1000);
+document.addEventListener("visibilitychange", () => { if (!document.hidden) checkUpdate(); });
