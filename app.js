@@ -66,7 +66,8 @@ const dateSet = () => { const s = new Set(db.events.map(e => e.date)); db.debts.
 function render() {
   document.querySelectorAll("#nav button").forEach(b => b.classList.toggle("on", b.dataset.view === st.view));
   const m = $("#main");
-  m.innerHTML = ({ takvim: vTakvim, musteri: vMusteri, borc: vBorc, ayar: vAyar })[st.view]();
+  m.innerHTML = ({ takvim: vTakvim, musteri: vMusteri, borc: vBorc, notlar: vNotlar, ayar: vAyar })[st.view]();
+  afterRender();
 }
 
 function vTakvim() {
@@ -109,7 +110,8 @@ function itemRow(x) {
 function dayList(k, big) {
   const d = parse(k), it = itemsOn(k);
   return `<div class="daylist"><h3>${k === today() ? "Bugün · " : ""}${d.getDate()} ${AYLAR[d.getMonth()]} ${GUN_UZUN[d.getDay()]}</h3>
-  ${it.length ? it.map(itemRow).join("") : `<div class="empty" onclick="editEvent(null,'${k}')" style="cursor:pointer">Bu gün boş. Çekim eklemek için dokun.</div>`}</div>`;
+  ${it.length ? it.map(itemRow).join("") : `<div class="empty" onclick="editEvent(null,'${k}')" style="cursor:pointer">Bu gün boş. Çekim eklemek için dokun.</div>`}
+  ${noteBox("gun:" + k, "Bu güne not ekle…")}</div>`;
 }
 
 function weekView() {
@@ -148,13 +150,14 @@ function vMusteri() {
   const buAy = jobs.filter(e => e.date.startsWith(ay)).reduce((s, e) => s + collected(e), 0);
   const toplam = jobs.reduce((s, e) => s + collected(e), 0);
   const F = { hepsi: () => true, no: n => clientJobs(n).some(e => remaining(e) > 0), ok: n => !clientJobs(n).some(e => remaining(e) > 0) };
-  const names = clientNames().filter(F[st.musteriF]);
+  const ord = (db.settings?.clientOrder || []);
+  const names = clientNames().filter(F[st.musteriF]).sort((a, b) => { const ia = ord.indexOf(norm(a)), ib = ord.indexOf(norm(b)); return (ia < 0 ? 1e9 : ia) - (ib < 0 ? 1e9 : ib); });
   return `<div class="top"><h1>Müşteriler</h1><button class="btn" onclick="editClient()">+ Müşteri ekle</button></div>
   <div class="stats"><div class="stat"><div class="l">Bekleyen tahsilat</div><div class="v" style="color:var(--amb)">${tl(bekleyen)}</div></div>
   <div class="stat"><div class="l">Bu ay tahsil edilen</div><div class="v" style="color:var(--grn)">${tl(buAy)}</div></div>
   <div class="stat"><div class="l">Toplam tahsil edilen</div><div class="v">${tl(toplam)}</div></div></div>
   <div class="filters">${[["hepsi", "Hepsi"], ["no", "Borcu olanlar"], ["ok", "Ödemesi tamam"]].map(([k, l]) => `<button class="chip ${st.musteriF === k ? "on" : ""}" onclick="st.musteriF='${k}';render()">${l}</button>`).join("")}</div>
-  ${names.length ? names.map(clientPanel).join("") : `<div class="empty">Abdullah, Bayramlar Koleji gibi müşterilerini ekle. Her birine tıklayıp yaptığın işleri içine eklersin.</div>`}`;
+  ${names.length ? `<div data-sortlist="clients">${names.map(clientPanel).join("")}</div>` : `<div class="empty">Abdullah, Bayramlar Koleji gibi müşterilerini ekle. Her birine tıklayıp yaptığın işleri içine eklersin.</div>`}`;
 }
 
 // ---------- MÜŞTERİ PANELLERİ ----------
@@ -171,14 +174,15 @@ function clientPanel(n) {
   const jobs = clientJobs(n), open = st.open[norm(n)], q = esc(n).replace(/'/g, "\\'");
   const tot = jobs.reduce((s, e) => s + (+e.price || 0), 0), left = jobs.reduce((s, e) => s + remaining(e), 0);
   const ini = n.split(/\s+/).map(w => w[0]).slice(0, 2).join("").toLocaleUpperCase("tr");
-  return `<div class="cp ${open ? "open" : ""}">
-   <div class="cph" onclick="toggleClient('${q}')"><span class="av">${esc(ini)}</span>
+  return `<div class="cp ${open ? "open" : ""}" data-sort="${esc(norm(n))}">
+   <div class="cph" onclick="toggleClient('${q}')"><span class="grip" title="Sürükle">⋮⋮</span><span class="av">${esc(ini)}</span>
     <div class="bd"><b>${esc(n)}</b><div class="sub">${jobs.length} iş · toplam ${tl(tot)}</div></div>
     ${left > 0 ? `<span class="pill p-no">Kalan ${tl(left)}</span>` : jobs.length ? `<span class="pill p-ok">Tamam</span>` : ""}<span class="cv">›</span></div>
    ${open ? `<div class="cpb">
     ${jobs.length ? jobs.map(e => { const d = parse(e.date); return `<div class="job" onclick="editEvent('${e.id}')">
       <div class="bd"><div>${esc(e.title)}</div><div class="sub">${d.getDate()} ${AYLAR[d.getMonth()]} ${d.getFullYear()}${e.price ? " · " + tl(e.price) : ""}${e.pay === "kapora" ? " · kalan " + tl(remaining(e)) : ""}</div></div>
       ${e.price ? `<button onclick="event.stopPropagation();cyclePay('${e.id}')">${payPill(e)}</button>` : ""}</div>`; }).join("") : `<div class="sub" style="padding:8px 2px">Henüz iş yok.</div>`}
+    ${noteBox("musteri:" + norm(n), "Bu müşteriye not ekle…")}
     <div class="row-c" style="margin-top:8px"><button class="btn2" onclick="newJobFor('${q}')">+ İş ekle</button><button class="btn2" onclick="editClient('${q}')">Düzenle</button></div>
    </div>` : ""}</div>`;
 }
@@ -226,9 +230,9 @@ function debtTable() {
     const day = parse(d.inst[0].date).getDate(), amt = d.inst[0].amount;
     const cells = months.map(m => { const i = d.inst.find(x => x.date.startsWith(m));
       return `<td class="${m === cur ? "cur" : ""}">${i ? `<span class="chk ${i.paid ? "on" : ""}" onclick="toggleInst('${d.id}','${i.id}')">${i.paid ? "✓" : ""}</span>` : ""}</td>`; }).join("");
-    return `<tr><td class="nm" onclick="editDebt('${d.id}')"><b>${esc(d.name)}</b><span>Her ayın ${day}'i · ${tl(amt)}</span></td>${cells}<td class="tot">${left ? tl(left) : '<span style="color:var(--grn)">Bitti</span>'}</td></tr>`;
+    return `<tr data-sort="${d.id}"><td class="nm" onclick="editDebt('${d.id}')"><span class="grip">⋮⋮</span><b>${esc(d.name)}</b><span>Her ayın ${day}'i · ${tl(amt)}</span></td>${cells}<td class="tot">${left ? tl(left) : '<span style="color:var(--grn)">Bitti</span>'}</td></tr>`;
   }).join("");
-  return `<div class="tbl"><table><thead><tr><th class="nm">Borç</th>${head}<th class="tot">Kalan</th></tr></thead><tbody>${rows}</tbody></table></div>`;
+  return `<div class="tbl"><table><thead><tr><th class="nm">Borç</th>${head}<th class="tot">Kalan</th></tr></thead><tbody data-sortlist="debts">${rows}</tbody></table></div>`;
 }
 
 function vGider(tabs) {
@@ -243,7 +247,7 @@ function vGider(tabs) {
 }
 
 function vAyar() {
-  return `<div class="top"><h1>Ayarlar</h1></div>
+  return `<div class="top"><h1>Ayarlar</h1></div>${appearancePanel()}
   <div class="stat" style="margin-bottom:10px"><b style="font-weight:600">Telefon ↔ Mac eşitleme</b>
   ${sync.token ? `<div class="l" style="margin:4px 0 10px">Açık. Durum: <span id="syncst">${syncMsg || "—"}</span></div><div class="row-c"><button class="btn" onclick="pull()">Şimdi eşitle</button><button class="btn2 danger" onclick="disconnectSync()">Kapat</button></div>`
     : `<div class="l" style="margin:4px 0 10px">GitHub'da sadece "gist" izni olan bir anahtar (token) oluştur ve buraya yapıştır. Her cihazda bir kez yapılır.</div>
@@ -350,15 +354,10 @@ function importData(inp) {
   f.text().then(t => { try { const d = JSON.parse(t); if (d.merge) { const names = new Set(db.debts.map(x => x.name)); const add = (d.debts || []).filter(x => !names.has(x.name)); db.debts.push(...add); save(); return alert(add.length + " borç eklendi."); } if (confirm("Mevcut veriler yedekle değiştirilsin mi?")) { db = Object.assign({ events: [], debts: [], expenses: [] }, d); save(); } } catch { alert("Dosya okunamadı."); } });
 }
 
-document.querySelectorAll("#nav button").forEach(b => b.onclick = () => { st.view = b.dataset.view; render(); });
-render();
-pull();
-if ("serviceWorker" in navigator && location.protocol !== "file:") navigator.serviceWorker.register("sw.js").then(r => r.update());
-navigator.serviceWorker?.addEventListener("controllerchange", () => { if (!window.__r) { window.__r = 1; location.reload(); } });
 
 // ---------- GÜNCELLEME UYARISI ----------
 // Her yayında hem APP_VER hem version.json aynı sayıya yükseltilir.
-const APP_VER = "8";
+const APP_VER = "9";
 async function checkUpdate() {
   try {
     const { v } = await (await fetch("version.json?t=" + Date.now(), { cache: "no-store" })).json();
@@ -405,3 +404,155 @@ function restoreBackup(date) {
 }
 setTimeout(dailyBackup, 3000);
 document.addEventListener("visibilitychange", () => { if (!document.hidden) dailyBackup(); });
+
+// ---------- GÖRÜNÜM (cihaza özel) ----------
+const GK = "ajanda-gorunum";
+let gor = Object.assign({ font: "sistem", scale: 100, density: "normal", nav: [] }, JSON.parse(localStorage.getItem(GK) || "{}"));
+const FONTS = {
+  sistem: ["Sistem", '-apple-system,BlinkMacSystemFont,"SF Pro Text",Inter,sans-serif'],
+  yuvarlak: ["Yuvarlak", 'ui-rounded,"SF Pro Rounded",-apple-system,sans-serif'],
+  serif: ["Serif", 'ui-serif,"New York","Iowan Old Style",Georgia,serif'],
+  mono: ["Mono", 'ui-monospace,"SF Mono",Menlo,monospace'],
+};
+function applyAppearance() {
+  document.body.style.fontFamily = FONTS[gor.font]?.[1] || FONTS.sistem[1];
+  for (const id of ["app", "modal"]) { const el = document.getElementById(id); if (el) el.style.zoom = gor.scale / 100; }
+  document.body.classList.toggle("compact", gor.density === "sik");
+  document.body.classList.toggle("roomy", gor.density === "genis");
+}
+function setGor(k, v) { gor[k] = v; localStorage.setItem(GK, JSON.stringify(gor)); applyAppearance(); }
+function applyNavOrder() {
+  const nav = $("#nav"), btns = [...nav.querySelectorAll("button")];
+  (gor.nav || []).forEach(v => { const b = btns.find(x => x.dataset.view === v); if (b) nav.appendChild(b); });
+}
+function appearancePanel() {
+  const navNames = [...$("#nav").querySelectorAll("button")].map(b => [b.dataset.view, b.textContent.trim()]);
+  return `<div class="stat" style="margin-bottom:10px"><b style="font-weight:600">Görünüm</b>
+  <div class="l" style="margin:4px 0 12px">Bu cihaza özel. Telefonda ve Mac'te ayrı ayarlayabilirsin.</div>
+  <div class="f"><label>Yazı tipi</label><div class="seg" style="display:inline-flex">${Object.entries(FONTS).map(([k, [n, f]]) => `<button class="${gor.font === k ? "on" : ""}" style="font-family:${f.replace(/"/g, "'")}" onclick="setGor('font','${k}');render()">${n}</button>`).join("")}</div></div>
+  <div class="f"><label>Yazı ve arayüz boyutu: <b id="scv">%${gor.scale}</b></label>
+   <div class="row-c"><span style="font-size:12px">A</span><input type="range" min="80" max="140" step="5" value="${gor.scale}" style="padding:0" oninput="$('#scv').textContent='%'+this.value" onchange="setGor('scale',+this.value)"><span style="font-size:20px">A</span></div></div>
+  <div class="f"><label>Sıklık</label><div class="seg" style="display:inline-flex">${[["sik", "Sık"], ["normal", "Normal"], ["genis", "Geniş"]].map(([k, n]) => `<button class="${gor.density === k ? "on" : ""}" onclick="setGor('density','${k}');render()">${n}</button>`).join("")}</div></div>
+  <div class="f"><label>Menü sırası (tutup sürükle)</label><div data-sortlist="nav" class="navord">${navNames.map(([v, n]) => `<div class="no" data-sort="${v}"><span class="grip">⋮⋮</span>${esc(n)}</div>`).join("")}</div></div>
+  <button class="btn2" onclick="gor={font:'sistem',scale:100,density:'normal',nav:[]};localStorage.removeItem(GK);applyAppearance();location.reload()">Varsayılana dön</button></div>`;
+}
+
+// ---------- NOTLAR (Notion tarzı bloklar) ----------
+function saveQuiet() { db.updated = Date.now(); localStorage.setItem(KEY, JSON.stringify(db)); schedulePush(); }
+const BT = { p: "Metin", h1: "Büyük başlık", h2: "Başlık", todo: "Yapılacak", li: "Madde", quote: "Alıntı" };
+function curPage() {
+  db.pages ||= [];
+  if (!db.pages.length) db.pages.push({ id: uid(), title: "Notlarım", blocks: [{ id: uid(), type: "p", text: "" }] });
+  return db.pages.find(p => p.id === st.page) || db.pages[0];
+}
+function blockHtml(b) {
+  return `<div class="blk t-${b.type} ${b.done ? "done" : ""}" data-sort="${b.id}"><span class="grip" onclick="blockMenu('${b.id}')" title="Sürükle / menü">⋮⋮</span>
+   ${b.type === "todo" ? `<span class="chk ${b.done ? "on" : ""}" onclick="toggleTodo('${b.id}')">${b.done ? "✓" : ""}</span>` : b.type === "li" ? `<span class="bul">•</span>` : ""}
+   <div class="bx" contenteditable="true" data-id="${b.id}" data-ph="${b.type === "p" ? "Yaz ya da başına # - [] > koy" : BT[b.type]}">${esc(b.text)}</div></div>`;
+}
+function vNotlar() {
+  const pg = curPage(); st.page = pg.id;
+  return `<div class="notes"><aside class="plist"><div data-sortlist="pages">${db.pages.map(p => `<div class="pi ${p.id === pg.id ? "on" : ""}" data-sort="${p.id}" onclick="st.page='${p.id}';render()"><span class="grip" onclick="event.stopPropagation()">⋮⋮</span><span>${esc(p.title || "Adsız")}</span></div>`).join("")}</div>
+   <button class="btn2" style="width:100%;margin-top:8px" onclick="newPage()">+ Yeni sayfa</button></aside>
+   <section class="pg"><div class="row-c" style="justify-content:space-between"><h1 class="ptitle" contenteditable="true" data-ph="Başlıksız">${esc(pg.title)}</h1><button class="ib" onclick="delPage('${pg.id}')" title="Sayfayı sil">🗑</button></div>
+   <div class="blocks" data-sortlist="blocks">${pg.blocks.map(blockHtml).join("")}</div>
+   <button class="addb" onclick="addBlock()">+ Blok ekle</button></section></div>`;
+}
+function newPage() { const p = { id: uid(), title: "", blocks: [{ id: uid(), type: "p", text: "" }] }; db.pages.push(p); st.page = p.id; save(); setTimeout(() => $(".ptitle")?.focus(), 50); }
+function delPage(id) { if (!confirm("Bu sayfa silinsin mi?")) return; db.pages = db.pages.filter(p => p.id !== id); st.page = null; save(); }
+function focusBlock(id, end) {
+  const el = document.querySelector(`.bx[data-id="${id}"]`); if (!el) return; el.focus();
+  if (end) { const r = document.createRange(); r.selectNodeContents(el); r.collapse(false); const s = getSelection(); s.removeAllRanges(); s.addRange(r); }
+}
+function addBlock(afterId, type = "p") {
+  const pg = curPage(), b = { id: uid(), type, text: "" }, i = afterId ? pg.blocks.findIndex(x => x.id === afterId) : pg.blocks.length - 1;
+  pg.blocks.splice(i + 1, 0, b); save(); focusBlock(b.id);
+}
+function toggleTodo(id) { const b = curPage().blocks.find(x => x.id === id); b.done = !b.done; save(); }
+function blockMenu(id) {
+  if (window.__dragged) { window.__dragged = false; return; }
+  const b = curPage().blocks.find(x => x.id === id);
+  openModal(`<h2>Blok</h2><div class="tgrid">${Object.entries(BT).map(([k, n]) => `<button class="${b.type === k ? "btn" : "btn2"}" onclick="setType('${id}','${k}')">${n}</button>`).join("")}</div>
+  <div class="acts"><button class="btn2 danger" onclick="delBlock('${id}')">Sil</button><div class="row-c"><button class="btn2" onclick="dupBlock('${id}')">Çoğalt</button><button class="btn2" onclick="closeModal()">Kapat</button></div></div>`);
+}
+function setType(id, t) { curPage().blocks.find(x => x.id === id).type = t; closeModal(); save(); focusBlock(id, true); }
+function delBlock(id) { const pg = curPage(); pg.blocks = pg.blocks.filter(x => x.id !== id); if (!pg.blocks.length) pg.blocks.push({ id: uid(), type: "p", text: "" }); closeModal(); save(); }
+function dupBlock(id) { const pg = curPage(), i = pg.blocks.findIndex(x => x.id === id); pg.blocks.splice(i + 1, 0, { ...pg.blocks[i], id: uid() }); closeModal(); save(); }
+const SHORT = { "# ": "h1", "## ": "h2", "[] ": "todo", "- ": "li", "* ": "li", "> ": "quote" };
+
+// Serbest notlar: günlere, müşterilere
+function noteBox(key, ph) { return `<div class="note" contenteditable="true" data-note="${esc(key)}" data-ph="${ph}">${esc(db.notes?.[key] || "")}</div>`; }
+
+$("#main").addEventListener("input", e => {
+  const t = e.target;
+  if (t.dataset.note) { (db.notes ||= {})[t.dataset.note] = t.innerText.trim(); return saveQuiet(); }
+  if (t.classList.contains("ptitle")) { curPage().title = t.innerText.trim(); saveQuiet(); const pi = document.querySelector(".pi.on span:last-child"); if (pi) pi.textContent = curPage().title || "Adsız"; return; }
+  if (t.dataset.id) {
+    const b = curPage().blocks.find(x => x.id === t.dataset.id); let txt = t.innerText.replace(/ /g, " ");
+    const k = Object.keys(SHORT).find(k => txt.startsWith(k));
+    if (k && b.type === "p") { b.type = SHORT[k]; b.text = txt.slice(k.length); save(); return focusBlock(b.id, true); }
+    b.text = txt.replace(/\n$/, ""); saveQuiet();
+  }
+});
+$("#main").addEventListener("keydown", e => {
+  const t = e.target;
+  if (t.classList.contains("ptitle") && e.key === "Enter") { e.preventDefault(); focusBlock(curPage().blocks[0]?.id, true); return; }
+  if (!t.dataset.id) return;
+  const pg = curPage(), i = pg.blocks.findIndex(x => x.id === t.dataset.id), b = pg.blocks[i];
+  if (e.key === "Enter" && !e.shiftKey) {
+    e.preventDefault();
+    if (!b.text && (b.type === "li" || b.type === "todo")) { b.type = "p"; save(); return focusBlock(b.id); }
+    addBlock(b.id, b.type === "li" || b.type === "todo" ? b.type : "p");
+  } else if (e.key === "Backspace" && !t.innerText.trim()) {
+    e.preventDefault();
+    if (b.type !== "p") { b.type = "p"; save(); return focusBlock(b.id); }
+    if (pg.blocks.length > 1) { const prev = pg.blocks[i - 1] || pg.blocks[i + 1]; pg.blocks.splice(i, 1); save(); focusBlock(prev.id, true); }
+  } else if (e.key === "ArrowUp" && i > 0 && getSelection().anchorOffset === 0) { e.preventDefault(); focusBlock(pg.blocks[i - 1].id, true); }
+  else if (e.key === "ArrowDown" && i < pg.blocks.length - 1 && getSelection().anchorOffset >= t.innerText.length) { e.preventDefault(); focusBlock(pg.blocks[i + 1].id); }
+});
+
+// ---------- SÜRÜKLE-BIRAK (fare ve dokunmatik) ----------
+const SORT_DONE = {
+  blocks: ids => { const pg = curPage(); pg.blocks = ids.map(id => pg.blocks.find(b => b.id === id)); saveQuiet(); },
+  pages: ids => { db.pages = ids.map(id => db.pages.find(p => p.id === id)); saveQuiet(); },
+  debts: ids => { db.debts = ids.map(id => db.debts.find(d => d.id === id)); saveQuiet(); },
+  clients: ids => { (db.settings ||= {}).clientOrder = ids; saveQuiet(); },
+  nav: ids => { setGor("nav", ids); applyNavOrder(); },
+};
+function afterRender() {
+  document.querySelectorAll("[data-sortlist]").forEach(list => {
+    if (list.__s) return; list.__s = 1;
+    list.addEventListener("pointerdown", e => {
+      const g = e.target.closest(".grip"); if (!g) return;
+      const item = g.closest("[data-sort]"); if (!item || item.parentElement !== list) return;
+      e.preventDefault(); e.stopPropagation();
+      const sx = e.clientX, sy = e.clientY; let moved = false;
+      const mv = ev => {
+        if (!moved && Math.hypot(ev.clientX - sx, ev.clientY - sy) < 5) return;
+        moved = true; item.classList.add("dragging");
+        const over = document.elementFromPoint(ev.clientX, ev.clientY)?.closest("[data-sort]");
+        if (over && over !== item && over.parentElement === list) {
+          const r = over.getBoundingClientRect();
+          list.insertBefore(item, ev.clientY > r.top + r.height / 2 ? over.nextSibling : over);
+        }
+      };
+      const up = () => {
+        removeEventListener("pointermove", mv); removeEventListener("pointerup", up);
+        item.classList.remove("dragging");
+        if (moved) { window.__dragged = true; setTimeout(() => window.__dragged = false, 50); SORT_DONE[list.dataset.sortlist]([...list.children].map(c => c.dataset.sort).filter(Boolean)); }
+      };
+      addEventListener("pointermove", mv); addEventListener("pointerup", up);
+    });
+    list.addEventListener("click", e => { if (window.__dragged || e.target.closest(".grip")) { if (!e.target.closest('.blk .grip') || window.__dragged) e.stopPropagation(); } }, true);
+  });
+}
+
+
+// ---------- BAŞLAT ----------
+applyAppearance();
+applyNavOrder();
+document.querySelectorAll("#nav button").forEach(b => b.onclick = () => { st.view = b.dataset.view; render(); });
+render();
+pull();
+if ("serviceWorker" in navigator && location.protocol !== "file:") navigator.serviceWorker.register("sw.js").then(r => r.update());
+navigator.serviceWorker?.addEventListener("controllerchange", () => { if (!window.__r) { window.__r = 1; location.reload(); } });
