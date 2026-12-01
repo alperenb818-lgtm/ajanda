@@ -217,7 +217,7 @@ function clientPanel(n) {
   const tot = jobs.reduce((s, e) => s + (+e.price || 0), 0), left = clientLeft(n);
   const ini = n.split(/\s+/).map(w => w[0]).slice(0, 2).join("").toLocaleUpperCase("tr");
   return `<div class="cp ${open ? "open" : ""}" data-sort="${esc(norm(n))}">
-   <div class="cph" onclick="toggleClient('${q}')"><span class="grip" title="Sürükle">⋮⋮</span><span class="av">${esc(ini)}</span>
+   <div class="cph" data-ref="cl:${encodeURIComponent(n)}" onclick="toggleClient('${q}')"><span class="grip" title="Sürükle">⋮⋮</span><span class="av">${esc(ini)}</span>
     <div class="bd"><b>${esc(n)}</b><div class="sub">${jobs.length} iş · toplam ${tl(tot)}</div></div>
     ${left > 0 ? `<span class="pill p-no">Kalan ${tl(left)}</span>` : jobs.length ? `<span class="pill p-ok">Tamam</span>` : ""}<span class="cv">›</span></div>
    ${open ? `<div class="cpb">
@@ -272,7 +272,7 @@ function debtTable() {
     const day = parse(d.inst[0].date).getDate(), amt = d.inst[0].amount;
     const cells = months.map(m => { const i = d.inst.find(x => x.date.startsWith(m));
       return `<td class="${m === cur ? "cur" : ""}">${i ? `<span class="chk ${i.paid ? "on" : ""}" onclick="toggleInst('${d.id}','${i.id}')">${i.paid ? "✓" : ""}</span>` : ""}</td>`; }).join("");
-    return `<tr data-sort="${d.id}"><td class="nm" onclick="editDebt('${d.id}')"><span class="grip">⋮⋮</span><b>${esc(d.name)}</b><span>Her ayın ${day}'i · ${tl(amt)}</span></td>${cells}<td class="tot">${left ? tl(left) : '<span style="color:var(--grn)">Bitti</span>'}</td></tr>`;
+    return `<tr data-sort="${d.id}" data-ref="debt:${d.id}"><td class="nm" onclick="editDebt('${d.id}')"><span class="grip">⋮⋮</span><b>${esc(d.name)}</b><span>Her ayın ${day}'i · ${tl(amt)}</span></td>${cells}<td class="tot">${left ? tl(left) : '<span style="color:var(--grn)">Bitti</span>'}</td></tr>`;
   }).join("");
   return `<div class="tbl"><table><thead><tr><th class="nm">Borç</th>${head}<th class="tot">Kalan</th></tr></thead><tbody data-sortlist="debts">${rows}</tbody></table></div>`;
 }
@@ -283,7 +283,7 @@ function vGider(tabs) {
   const odenmemis = list.filter(x => !x.paid).reduce((s, x) => s + +x.amount, 0);
   return `<div class="top"><h1>Giderler</h1><button class="btn" onclick="editExp()">+ Gider ekle</button></div>${tabs}
   <div class="stats"><div class="stat"><div class="l">Bu ay gider</div><div class="v">${tl(buAy)}</div></div><div class="stat"><div class="l">Ödenmemiş</div><div class="v" style="color:var(--red)">${tl(odenmemis)}</div></div></div>
-  ${list.length ? list.map(x => { const d = parse(x.date); return `<div class="item" onclick="toggleExp('${x.id}')"><span class="chk ${x.paid ? "on" : ""}">${x.paid ? "✓" : ""}</span>
+  ${list.length ? list.map(x => { const d = parse(x.date); return `<div class="item" data-ref="exp:${x.id}" onclick="toggleExp('${x.id}')"><span class="chk ${x.paid ? "on" : ""}">${x.paid ? "✓" : ""}</span>
     <div class="bd" style="${x.paid ? "opacity:.55" : ""}"><div>${esc(x.name)}</div><div class="sub">${d.getDate()} ${AYLAR[d.getMonth()]}</div></div><span>${tl(x.amount)}</span>
     <button class="ib" onclick="event.stopPropagation();editExp('${x.id}')">✎</button></div>`; }).join("") : `<div class="empty">Kira, fatura, yakıt gibi giderlerini buraya ekle.</div>`}`;
 }
@@ -407,7 +407,7 @@ function importData(inp) {
 
 // ---------- GÜNCELLEME UYARISI ----------
 // Her yayında hem APP_VER hem version.json aynı sayıya yükseltilir.
-const APP_VER = "23";
+const APP_VER = "24";
 async function checkUpdate() {
   try {
     const { v } = await (await fetch("version.json?t=" + Date.now(), { cache: "no-store" })).json();
@@ -496,13 +496,13 @@ function curPage() {
   return db.pages.find(p => p.id === st.page) || db.pages[0];
 }
 function blockHtml(b) {
-  return `<div class="blk t-${b.type} ${b.done ? "done" : ""}" data-sort="${b.id}"><span class="grip" onclick="blockMenu('${b.id}')" title="Sürükle / menü">⋮⋮</span>
+  return `<div class="blk t-${b.type} ${b.done ? "done" : ""}" data-sort="${b.id}"><span class="grip" data-ref="blk:${b.id}" onclick="blockMenu('${b.id}')" title="Sürükle / menü">⋮⋮</span>
    ${b.type === "todo" ? `<span class="chk ${b.done ? "on" : ""}" onclick="toggleTodo('${b.id}')">${b.done ? "✓" : ""}</span>` : b.type === "li" ? `<span class="bul">•</span>` : ""}
    <div class="bx" contenteditable="true" data-id="${b.id}" data-ph="${b.type === "p" ? "Yaz ya da başına # - [] > koy" : BT[b.type]}">${esc(b.text)}</div></div>`;
 }
 function vNotlar() {
   const pg = curPage(); st.page = pg.id;
-  return `<div class="notes"><aside class="plist"><div data-sortlist="pages">${db.pages.map(p => `<div class="pi ${p.id === pg.id ? "on" : ""}" data-sort="${p.id}" onclick="st.page='${p.id}';render()"><span class="grip" onclick="event.stopPropagation()">⋮⋮</span><span>${esc(p.title || "Adsız")}</span></div>`).join("")}</div>
+  return `<div class="notes"><aside class="plist"><div data-sortlist="pages">${db.pages.map(p => `<div class="pi ${p.id === pg.id ? "on" : ""}" data-sort="${p.id}" data-ref="page:${p.id}" onclick="st.page='${p.id}';render()"><span class="grip" onclick="event.stopPropagation()">⋮⋮</span><span>${esc(p.title || "Adsız")}</span></div>`).join("")}</div>
    <button class="btn2" style="width:100%;margin-top:8px" onclick="newPage()">+ Yeni sayfa</button></aside>
    <section class="pg"><div class="row-c" style="justify-content:space-between"><h1 class="ptitle" contenteditable="true" data-ph="Başlıksız">${esc(pg.title)}</h1><button class="ib" onclick="delPage('${pg.id}')" title="Sayfayı sil">🗑</button></div>
    <div class="blocks" data-sortlist="blocks">${pg.blocks.map(blockHtml).join("")}</div>
@@ -607,7 +607,7 @@ function paymentsBox(n) {
   const open = clientJobs(n).reduce((s, e) => s + remaining(e), 0);
   return `<div class="pays"><div class="mgh"><b>Ödemeler</b><span class="sub">${ps.length ? `${tl(clientPaid(n))} alındı · ödenmemiş işler ${tl(open)} → <b style="color:var(--red)">kalan ${tl(clientLeft(n))}</b>` : "İşe bağlı olmayan toplu ödemeleri buraya gir"}</span>
     <button class="btn2 pdfb" onclick="event.stopPropagation();editPayment('${q}')">+ Ödeme ekle</button></div>
-    ${ps.map(p => { const d = parse(p.date); return `<div class="job" onclick="editPayment('${q}','${p.id}')"><div class="bd"><div style="color:var(--grn)">+ ${tl(p.amount)}</div><div class="sub">${d.getDate()} ${AYLAR[d.getMonth()]} ${d.getFullYear()}${p.note ? " · " + esc(p.note) : ""}</div></div></div>`; }).join("")}</div>`;
+    ${ps.map(p => { const d = parse(p.date); return `<div class="job" data-ref="pay:${encodeURIComponent(n)}:${p.id}" onclick="editPayment('${q}','${p.id}')"><div class="bd"><div style="color:var(--grn)">+ ${tl(p.amount)}</div><div class="sub">${d.getDate()} ${AYLAR[d.getMonth()]} ${d.getFullYear()}${p.note ? " · " + esc(p.note) : ""}</div></div></div>`; }).join("")}</div>`;
 }
 function editPayment(n, id) {
   const c = clientObj(n), p = id ? c.payments.find(x => x.id === id) : { date: today(), amount: "", note: "" }, q = esc(n).replace(/'/g, "\\'");
@@ -748,17 +748,24 @@ async function clientPdf(n, months) {
 // ---------- SAĞ TIK MENÜSÜ (telefonda basılı tut) ----------
 const refOf = x => x.t === "ev" ? "ev:" + x.o.id : x.t === "inst" ? "inst:" + x.d.id + ":" + x.o.id : "exp:" + x.o.id;
 function ctxItems(ref) {
-  const [t, a, b] = ref.split(":");
+  const [t, a0, b] = ref.split(":"), a = decodeURIComponent(a0);
+  const del = fn => ["🗑 Sil", () => { fn(); save(); }, "danger"];
+  if (t === "cl") return [["✎ Düzenle", () => editClient(a)], ["+ İş ekle", () => newJobFor(a)], ["+ Ödeme ekle", () => editPayment(a)],
+    del(() => { trashPut("client", (db.clients || []).find(x => norm(x.name) === norm(a)) || { name: a }, { events: clientJobs(a).map(e => e.id), note: db.notes?.["musteri:" + norm(a)] }); db.clients = (db.clients || []).filter(x => norm(x.name) !== norm(a)); db.events.forEach(e => { if (norm(e.client) === norm(a)) e.client = ""; }); })];
+  if (t === "debt") { const d = db.debts.find(x => x.id === a); if (!d) return []; return [["✎ Düzenle", () => editDebt(a)], del(() => { trashPut("debt", d); db.debts = db.debts.filter(x => x.id !== a); })]; }
+  if (t === "pay") { const c = clientObj(a), p = (c.payments || []).find(x => x.id === b); if (!p) return []; return [["✎ Düzenle", () => editPayment(a, b)], del(() => { trashPut("payment", p, { client: a }); c.payments = c.payments.filter(x => x.id !== b); })]; }
+  if (t === "page") { const pg = (db.pages || []).find(x => x.id === a); if (!pg) return []; return [del(() => { trashPut("page", pg); db.pages = db.pages.filter(x => x.id !== a); if (st.page === a) st.page = null; })]; }
+  if (t === "blk") { const pg = curPage(), bl = pg.blocks.find(x => x.id === a); if (!bl) return []; return [["⧉ Çoğalt", () => dupBlock(a)], del(() => { trashPut("block", bl, { page: pg.id, at: pg.blocks.indexOf(bl) }); pg.blocks = pg.blocks.filter(x => x.id !== a); if (!pg.blocks.length) pg.blocks.push({ id: uid(), type: "p", text: "" }); })]; }
   if (t === "ev") {
     const e = db.events.find(x => x.id === a); if (!e) return [];
     return [["✎ Düzenle", () => editEvent(a)], ["⧉ Çoğalt", () => { db.events.push({ ...e, id: uid() }); save(); }], ["🔗 Link ekle", () => addLinkPrompt(a)], [onCal(e) ? "🙈 Ajandada gösterme" : "📅 Ajandada göster", () => { e.showCal = !onCal(e); save(); }],
       ...(e.price ? [[e.pay === "ok" ? "○ Ödenmedi yap" : "✓ Ödendi yap", () => cyclePay(a)]] : []),
-      ["🗑 Sil", () => { if (confirm(`"${e.title}" silinsin mi?`)) { trashPut("event", e); db.events = db.events.filter(x => x.id !== a); save(); } }, "danger"]];
+      ["🗑 Sil", () => { trashPut("event", e); db.events = db.events.filter(x => x.id !== a); save(); }, "danger"]];
   }
   if (t === "inst") { const d = db.debts.find(x => x.id === a), i = d?.inst.find(x => x.id === b); if (!i) return [];
     return [[i.paid ? "○ Ödenmedi yap" : "✓ Ödendi yap", () => toggleInst(a, b)], ["✎ Borcu düzenle", () => editDebt(a)]]; }
   const x = db.expenses.find(e => e.id === a); if (!x) return [];
-  return [[x.paid ? "○ Ödenmedi yap" : "✓ Ödendi yap", () => toggleExp(a)], ["✎ Düzenle", () => editExp(a)], ["🗑 Sil", () => { if (confirm(`"${x.name}" silinsin mi?`)) { trashPut("expense", x); db.expenses = db.expenses.filter(e => e.id !== a); save(); } }, "danger"]];
+  return [[x.paid ? "○ Ödenmedi yap" : "✓ Ödendi yap", () => toggleExp(a)], ["✎ Düzenle", () => editExp(a)], ["🗑 Sil", () => { trashPut("expense", x); db.expenses = db.expenses.filter(e => e.id !== a); save(); }, "danger"]];
 }
 function closeCtx() { $("#ctx")?.remove(); }
 function openCtx(ref, x, y) {
