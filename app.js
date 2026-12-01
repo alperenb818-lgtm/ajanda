@@ -90,7 +90,7 @@ function monthGrid(y, mo) {
   for (let i = 0; i < weeks * 7; i++) {
     const d = new Date(start); d.setDate(start.getDate() + i);
     const k = ymd(d), it = itemsOn(k);
-    const evs = it.slice(0, 3).map(x => `<div class="ev k-${x.kind} ${x.paid ? "paid" : ""}">${x.time ? x.time + " " : ""}${esc(x.label)}</div>`).join("");
+    const evs = it.slice(0, 3).map(x => `<div class="ev k-${x.kind} ${x.paid ? "paid" : ""}" data-ref="${refOf(x)}">${x.time ? x.time + " " : ""}${esc(x.label)}</div>`).join("");
     h += `<div class="cell ${d.getMonth() !== mo ? "out" : ""} ${k === td ? "today" : ""} ${k === st.sel ? "sel" : ""}" onclick="pick('${k}')" ondblclick="editEvent(null,'${k}')">
       <span class="n">${d.getDate()}</span>${evs}${it.length > 3 ? `<div class="more">+${it.length - 3} daha</div>` : ""}${it.length ? '<div class="dot"></div>' : ""}</div>`;
   }
@@ -103,7 +103,7 @@ function itemRow(x) {
   if (x.t === "ev" && x.o.price) right = payPill(x.o);
   if (x.t !== "ev") right = `<span class="pill ${x.paid ? "p-ok" : "p-no"}">${x.paid ? "Ödendi" : "Ödenmedi"}</span>`;
   const click = x.t === "ev" ? `editEvent('${x.o.id}')` : x.t === "inst" ? `toggleInst('${x.d.id}','${x.o.id}')` : `toggleExp('${x.o.id}')`;
-  return `<div class="item" onclick="${click}"><span class="tm">${x.time || "—"}</span><span class="bar" style="background:${col}"></span>
+  return `<div class="item" data-ref="${refOf(x)}" onclick="${click}"><span class="tm">${x.time || "—"}</span><span class="bar" style="background:${col}"></span>
     <div class="bd"><div>${esc(x.label)}</div>${x.sub ? `<div class="sub">${esc(x.sub)}</div>` : ""}</div>${right}</div>`;
 }
 
@@ -120,7 +120,7 @@ function weekView() {
   for (let i = 0; i < 7; i++) {
     const d = new Date(s); d.setDate(s.getDate() + i); const k = ymd(d);
     h += `<div class="wcol ${k === today() ? "today" : ""}" onclick="pick('${k}');setMode('gun')"><h4>${GUNLER[i]} ${d.getDate()} ${AYLAR[d.getMonth()].slice(0, 3)}</h4>
-      ${itemsOn(k).map(x => `<div class="ev k-${x.kind} ${x.paid ? "paid" : ""}">${x.time ? x.time + " " : ""}${esc(x.label)}</div>`).join("")}</div>`;
+      ${itemsOn(k).map(x => `<div class="ev k-${x.kind} ${x.paid ? "paid" : ""}" data-ref="${refOf(x)}">${x.time ? x.time + " " : ""}${esc(x.label)}</div>`).join("")}</div>`;
   }
   return `<div class="wgrid">${h}</div>`;
 }
@@ -357,7 +357,7 @@ function importData(inp) {
 
 // ---------- GÜNCELLEME UYARISI ----------
 // Her yayında hem APP_VER hem version.json aynı sayıya yükseltilir.
-const APP_VER = "9";
+const APP_VER = "10";
 async function checkUpdate() {
   try {
     const { v } = await (await fetch("version.json?t=" + Date.now(), { cache: "no-store" })).json();
@@ -547,6 +547,40 @@ function afterRender() {
   });
 }
 
+
+// ---------- SAĞ TIK MENÜSÜ (telefonda basılı tut) ----------
+const refOf = x => x.t === "ev" ? "ev:" + x.o.id : x.t === "inst" ? "inst:" + x.d.id + ":" + x.o.id : "exp:" + x.o.id;
+function ctxItems(ref) {
+  const [t, a, b] = ref.split(":");
+  if (t === "ev") {
+    const e = db.events.find(x => x.id === a); if (!e) return [];
+    return [["✎ Düzenle", () => editEvent(a)], ["⧉ Çoğalt", () => { db.events.push({ ...e, id: uid() }); save(); }],
+      ...(e.price ? [[e.pay === "ok" ? "○ Ödenmedi yap" : "✓ Ödendi yap", () => cyclePay(a)]] : []),
+      ["🗑 Sil", () => { if (confirm(`"${e.title}" silinsin mi?`)) { db.events = db.events.filter(x => x.id !== a); save(); } }, "danger"]];
+  }
+  if (t === "inst") { const d = db.debts.find(x => x.id === a), i = d?.inst.find(x => x.id === b); if (!i) return [];
+    return [[i.paid ? "○ Ödenmedi yap" : "✓ Ödendi yap", () => toggleInst(a, b)], ["✎ Borcu düzenle", () => editDebt(a)]]; }
+  const x = db.expenses.find(e => e.id === a); if (!x) return [];
+  return [[x.paid ? "○ Ödenmedi yap" : "✓ Ödendi yap", () => toggleExp(a)], ["✎ Düzenle", () => editExp(a)], ["🗑 Sil", () => { if (confirm(`"${x.name}" silinsin mi?`)) { db.expenses = db.expenses.filter(e => e.id !== a); save(); } }, "danger"]];
+}
+function closeCtx() { $("#ctx")?.remove(); }
+function openCtx(ref, x, y) {
+  closeCtx(); const items = ctxItems(ref); if (!items.length) return;
+  const m = document.createElement("div"); m.id = "ctx"; m.className = "ctx";
+  items.forEach(([label, fn, cls]) => { const b = document.createElement("button"); b.textContent = label; if (cls) b.className = cls; b.onclick = e => { e.stopPropagation(); closeCtx(); fn(); }; m.appendChild(b); });
+  document.body.appendChild(m);
+  const r = m.getBoundingClientRect();
+  m.style.left = Math.min(x, innerWidth - r.width - 8) + "px"; m.style.top = Math.min(y, innerHeight - r.height - 8) + "px";
+}
+$("#main").addEventListener("contextmenu", e => { const el = e.target.closest("[data-ref]"); if (!el) return; e.preventDefault(); openCtx(el.dataset.ref, e.clientX, e.clientY); });
+let lpT;
+$("#main").addEventListener("touchstart", e => { const el = e.target.closest("[data-ref]"); if (!el) return; const t = e.touches[0];
+  lpT = setTimeout(() => { el.__lp = 1; openCtx(el.dataset.ref, t.clientX, t.clientY); navigator.vibrate?.(10); }, 500); }, { passive: true });
+["touchend", "touchmove", "touchcancel"].forEach(ev => $("#main").addEventListener(ev, () => clearTimeout(lpT), { passive: true }));
+$("#main").addEventListener("click", e => { const el = e.target.closest("[data-ref]"); if (el?.__lp) { el.__lp = 0; e.stopPropagation(); e.preventDefault(); } }, true);
+addEventListener("click", e => { if (!e.target.closest("#ctx")) closeCtx(); });
+addEventListener("keydown", e => { if (e.key === "Escape") closeCtx(); });
+addEventListener("scroll", closeCtx, true);
 
 // ---------- BAŞLAT ----------
 applyAppearance();
