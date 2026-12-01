@@ -249,7 +249,10 @@ function vAyar() {
     : `<div class="l" style="margin:4px 0 10px">GitHub'da sadece "gist" izni olan bir anahtar (token) oluştur ve buraya yapıştır. Her cihazda bir kez yapılır.</div>
   <div class="row-c"><input id="tok" type="password" placeholder="ghp_..." autocomplete="off"><button class="btn" onclick="connectSync()">Bağla</button></div>
   <a href="https://github.com/settings/tokens/new?scopes=gist&description=AJANDA" target="_blank" style="color:var(--blue);font-size:13px;display:inline-block;margin-top:8px">Anahtar oluştur →</a>`}</div>
-  <div class="stat" style="margin-bottom:10px"><b style="font-weight:600">Yedekleme</b><div class="l" style="margin:4px 0 10px">Veriler bu cihazda saklanır. Ara ara yedek al, diğer cihaza aktarmak için de kullanabilirsin.</div>
+  <div class="stat" style="margin-bottom:10px"><b style="font-weight:600">Otomatik günlük yedek</b>
+  <div class="l" style="margin:4px 0 10px">Her gün uygulamayı ilk açtığında kendiliğinden yedek alınır. Son 30 gün saklanır${sync.token ? ", eşitleme açık olduğu için GitHub'da da tutulur" : " (bu cihazda)"}.</div>
+  ${backups().slice(0, 30).map(b => { const d = parse(b.date); return `<div class="job"><div class="bd">${d.getDate()} ${AYLAR[d.getMonth()]} ${d.getFullYear()}<div class="sub">${b.n} kayıt</div></div><button class="btn2" onclick="restoreBackup('${b.date}')">Geri yükle</button></div>`; }).join("") || `<div class="sub">İlk yedek bugün alınacak.</div>`}</div>
+  <div class="stat" style="margin-bottom:10px"><b style="font-weight:600">Elle yedek</b><div class="l" style="margin:4px 0 10px">Dosya olarak indirip saklamak ya da başka cihaza taşımak için.</div>
   <div class="row-c"><button class="btn" onclick="exportData()">Yedeği indir</button><label class="btn2" style="cursor:pointer">Yedekten yükle<input type="file" accept=".json" style="display:none" onchange="importData(this)"></label></div></div>
   <div class="stat"><b style="font-weight:600">Uygulama olarak kur</b><div class="l" style="margin-top:4px">iPhone: Safari → Paylaş → Ana Ekrana Ekle.<br>Mac: Safari → Dosya → Dock'a Ekle.</div></div>`;
 }
@@ -355,7 +358,7 @@ navigator.serviceWorker?.addEventListener("controllerchange", () => { if (!windo
 
 // ---------- GÜNCELLEME UYARISI ----------
 // Her yayında hem APP_VER hem version.json aynı sayıya yükseltilir.
-const APP_VER = "6";
+const APP_VER = "7";
 async function checkUpdate() {
   try {
     const { v } = await (await fetch("version.json?t=" + Date.now(), { cache: "no-store" })).json();
@@ -376,3 +379,29 @@ async function checkUpdate() {
 checkUpdate();
 setInterval(checkUpdate, 5 * 60 * 1000);
 document.addEventListener("visibilitychange", () => { if (!document.hidden) checkUpdate(); });
+
+// ---------- OTOMATİK GÜNLÜK YEDEK ----------
+// Bu cihazda son 30 günün kopyası tutulur; eşitleme açıksa gist'e de "yedek-GGGG-AA-GG.json" olarak yazılır.
+const BK = "ajanda-yedekler";
+const backups = () => JSON.parse(localStorage.getItem(BK) || "[]").map(b => ({ date: b.date, n: (b.data.events || []).length + (b.data.debts || []).length + (b.data.expenses || []).length, data: b.data }));
+async function dailyBackup() {
+  const list = JSON.parse(localStorage.getItem(BK) || "[]"), d = today();
+  if (list[0]?.date === d) return;
+  const isEmpty = !db.events.length && !db.debts.length && !db.expenses.length && !(db.clients || []).length;
+  if (isEmpty) return;
+  list.unshift({ date: d, data: JSON.parse(JSON.stringify(db)) });
+  const old = list.splice(30);
+  try { localStorage.setItem(BK, JSON.stringify(list)); } catch { list.pop(); localStorage.setItem(BK, JSON.stringify(list)); }
+  if (sync.token) try {
+    const files = { ["yedek-" + d + ".json"]: { content: JSON.stringify(db) } };
+    old.forEach(o => files["yedek-" + o.date + ".json"] = null);
+    await gh("/gists/" + await findGist(), { method: "PATCH", body: JSON.stringify({ files }) });
+  } catch {}
+}
+function restoreBackup(date) {
+  const b = backups().find(x => x.date === date);
+  if (!b || !confirm(`${date} tarihli yedek geri yüklensin mi? Şu anki veriler bu yedekle değişir.`)) return;
+  db = Object.assign({ events: [], debts: [], expenses: [] }, JSON.parse(JSON.stringify(b.data))); save();
+}
+setTimeout(dailyBackup, 3000);
+document.addEventListener("visibilitychange", () => { if (!document.hidden) dailyBackup(); });
