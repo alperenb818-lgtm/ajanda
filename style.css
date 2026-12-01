@@ -168,3 +168,21 @@ main{flex:1;overflow:auto;padding:20px 24px 40px}
 .ctx button:hover{background:#2A2D36}
 .ctx button.danger{color:var(--red)}
 .ev{cursor:context-menu}
+/* aylık gruplar */
+.mg{margin:10px 0 4px}
+.mgh{display:flex;align-items:center;gap:10px;padding:8px 0 6px;border-bottom:1px solid var(--ln);flex-wrap:wrap}
+.mgh b{font-weight:600}
+.mgh .pdfb{margin-left:auto;padding:5px 12px;font-size:12.5px}
+/* pdf belgesi (ekran dışında çizilir) */
+.pdfwrap{position:absolute;left:0;top:0;z-index:-1;overflow:hidden;height:0}
+.pdfdoc{width:186mm;background:#fff;color:#1a1a1a;font:12px/1.45 -apple-system,"Helvetica Neue",Arial,sans-serif;padding:4mm}
+.pdfdoc .ph{display:flex;justify-content:space-between;align-items:flex-end;border-bottom:2px solid #111;padding-bottom:10px;margin-bottom:16px}
+.pdfdoc .pb{font-size:22px;font-weight:700;letter-spacing:.5px}.pdfdoc .pc{font-size:17px;font-weight:700}.pdfdoc .pm{color:#666;font-size:12px}
+.pdfdoc table{width:100%;border-collapse:collapse}
+.pdfdoc th{text-align:left;font-size:10.5px;text-transform:uppercase;letter-spacing:.4px;color:#666;border-bottom:1px solid #ccc;padding:6px 6px}
+.pdfdoc td{padding:8px 6px;border-bottom:1px solid #eee;vertical-align:top}
+.pdfdoc small{color:#777}
+.pdfdoc .pt{display:grid;grid-template-columns:repeat(4,1fr);gap:8px;margin-top:18px}
+.pdfdoc .pt div{background:#f5f5f5;border-radius:6px;padding:8px 10px}.pdfdoc .pt span{display:block;color:#666;font-size:10.5px}.pdfdoc .pt b{font-size:15px}
+.pdfdoc .pk{background:#111!important;color:#fff}.pdfdoc .pk span{color:#bbb!important}
+.pdfdoc .pf{margin-top:20px;color:#999;font-size:10px;text-align:right}

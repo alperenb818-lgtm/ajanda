@@ -179,9 +179,7 @@ function clientPanel(n) {
     <div class="bd"><b>${esc(n)}</b><div class="sub">${jobs.length} iş · toplam ${tl(tot)}</div></div>
     ${left > 0 ? `<span class="pill p-no">Kalan ${tl(left)}</span>` : jobs.length ? `<span class="pill p-ok">Tamam</span>` : ""}<span class="cv">›</span></div>
    ${open ? `<div class="cpb">
-    ${jobs.length ? jobs.map(e => { const d = parse(e.date); return `<div class="job" onclick="editEvent('${e.id}')">
-      <div class="bd"><div>${esc(e.title)}</div><div class="sub">${d.getDate()} ${AYLAR[d.getMonth()]} ${d.getFullYear()}${e.price ? " · " + tl(e.price) : ""}${e.pay === "kapora" ? " · kalan " + tl(remaining(e)) : ""}</div></div>
-      ${e.price ? `<button onclick="event.stopPropagation();cyclePay('${e.id}')">${payPill(e)}</button>` : ""}</div>`; }).join("") : `<div class="sub" style="padding:8px 2px">Henüz iş yok.</div>`}
+    ${jobs.length ? monthGroups(n, jobs) : `<div class="sub" style="padding:8px 2px">Henüz iş yok.</div>`}
     ${noteBox("musteri:" + norm(n), "Bu müşteriye not ekle…")}
     <div class="row-c" style="margin-top:8px"><button class="btn2" onclick="newJobFor('${q}')">+ İş ekle</button><button class="btn2" onclick="editClient('${q}')">Düzenle</button></div>
    </div>` : ""}</div>`;
@@ -247,7 +245,7 @@ function vGider(tabs) {
 }
 
 function vAyar() {
-  return `<div class="top"><h1>Ayarlar</h1></div>${appearancePanel()}
+  return `<div class="top"><h1>Ayarlar</h1></div>${appearancePanel()}<div class="stat" style="margin-bottom:10px"><b style="font-weight:600">PDF başlığı</b><div class="l" style="margin:4px 0 8px">Müşteriye gönderdiğin aylık dökümlerin üstünde görünecek ad.</div><input value="${esc(db.settings?.brand || "")}" placeholder="Alperen · Fotoğraf & Video" onchange="(db.settings ||= {}).brand = this.value.trim(); saveQuiet()"></div>
   <div class="stat" style="margin-bottom:10px"><b style="font-weight:600">Telefon ↔ Mac eşitleme</b>
   ${sync.token ? `<div class="l" style="margin:4px 0 10px">Açık. Durum: <span id="syncst">${syncMsg || "—"}</span></div><div class="row-c"><button class="btn" onclick="pull()">Şimdi eşitle</button><button class="btn2 danger" onclick="disconnectSync()">Kapat</button></div>`
     : `<div class="l" style="margin:4px 0 10px">GitHub'da sadece "gist" izni olan bir anahtar (token) oluştur ve buraya yapıştır. Her cihazda bir kez yapılır.</div>
@@ -347,7 +345,7 @@ function delExp(id) { if (confirm("Bu gider silinsin mi?")) { db.expenses = db.e
 function exportData() {
   const a = document.createElement("a");
   a.href = URL.createObjectURL(new Blob([JSON.stringify(db, null, 2)], { type: "application/json" }));
-  a.download = `ajanda-yedek-${today()}.json`; a.click();
+  saveFile(`ajanda-yedek-${today()}.json`, new Blob([JSON.stringify(db, null, 2)], { type: "application/json" })); return;
 }
 function importData(inp) {
   const f = inp.files[0]; if (!f) return;
@@ -357,7 +355,7 @@ function importData(inp) {
 
 // ---------- GÜNCELLEME UYARISI ----------
 // Her yayında hem APP_VER hem version.json aynı sayıya yükseltilir.
-const APP_VER = "10";
+const APP_VER = "11";
 async function checkUpdate() {
   try {
     const { v } = await (await fetch("version.json?t=" + Date.now(), { cache: "no-store" })).json();
@@ -547,6 +545,50 @@ function afterRender() {
   });
 }
 
+
+// ---------- MÜŞTERİ: AYLIK GRUPLAR VE PDF ----------
+function jobRow(e) {
+  const d = parse(e.date);
+  return `<div class="job" data-ref="ev:${e.id}" onclick="editEvent('${e.id}')">
+    <div class="bd"><div>${esc(e.title)}</div><div class="sub">${d.getDate()} ${AYLAR[d.getMonth()]} ${GUN_UZUN[d.getDay()]}${e.price ? " · " + tl(e.price) : ""}${e.pay === "kapora" ? " · kalan " + tl(remaining(e)) : ""}</div></div>
+    ${e.price ? `<button onclick="event.stopPropagation();cyclePay('${e.id}')">${payPill(e)}</button>` : ""}</div>`;
+}
+function monthGroups(n, jobs) {
+  const by = {}; jobs.forEach(e => (by[e.date.slice(0, 7)] ||= []).push(e));
+  const q = esc(n).replace(/'/g, "\\'");
+  return Object.keys(by).sort().reverse().map(m => {
+    const list = by[m].sort((a, b) => a.date.localeCompare(b.date)), [y, mo] = m.split("-").map(Number);
+    const tot = list.reduce((s, e) => s + (+e.price || 0), 0), left = list.reduce((s, e) => s + remaining(e), 0);
+    return `<div class="mg"><div class="mgh"><b>${AYLAR[mo - 1]} ${y}</b><span class="sub">${list.length} iş · ${tl(tot)}${left ? ` · <span style="color:var(--red)">kalan ${tl(left)}</span>` : ""}</span>
+      <button class="btn2 pdfb" onclick="event.stopPropagation();monthPdf('${q}','${m}')">⤓ PDF indir</button></div>${list.map(jobRow).join("")}</div>`;
+  }).join("");
+}
+function saveFile(name, blob) {
+  const h = window.webkit?.messageHandlers?.saveFile;
+  if (h) { const r = new FileReader(); r.onload = () => h.postMessage({ name, data: r.result.split(",")[1] }); return r.readAsDataURL(blob); }
+  const a = document.createElement("a"); a.href = URL.createObjectURL(blob); a.download = name; document.body.appendChild(a); a.click(); a.remove();
+}
+function loadScript(src) { return new Promise((ok, no) => { const s = document.createElement("script"); s.src = src; s.onload = ok; s.onerror = no; document.head.appendChild(s); }); }
+async function monthPdf(n, m) {
+  const [y, mo] = m.split("-").map(Number), list = clientJobs(n).filter(e => e.date.startsWith(m)).sort((a, b) => a.date.localeCompare(b.date));
+  const tot = list.reduce((s, e) => s + (+e.price || 0), 0), paid = list.reduce((s, e) => s + collected(e), 0);
+  const brand = db.settings?.brand || "AJANDA", dur = e => e.pay === "ok" ? "Ödendi" : e.pay === "kapora" ? "Kapora " + tl(e.kapora) : e.price ? "Ödenmedi" : "—";
+  const el = document.createElement("div"); el.className = "pdfdoc";
+  el.innerHTML = `<div class="ph"><div><div class="pb">${esc(brand)}</div><div class="pm">Aylık iş dökümü</div></div><div style="text-align:right"><div class="pc">${esc(n)}</div><div class="pm">${AYLAR[mo - 1]} ${y}</div></div></div>
+   <table><thead><tr><th>#</th><th>Tarih</th><th>Yapılan iş</th><th>Yer</th><th style="text-align:right">Tutar</th><th>Durum</th></tr></thead><tbody>
+   ${list.map((e, i) => { const d = parse(e.date); return `<tr><td>${i + 1}</td><td>${d.getDate()} ${AYLAR[d.getMonth()]} ${y}<br><small>${GUN_UZUN[d.getDay()]}${e.time ? " · " + e.time : ""}</small></td><td>${esc(e.title)}${e.note ? `<br><small>${esc(e.note)}</small>` : ""}</td><td>${esc(e.place || "")}</td><td style="text-align:right;white-space:nowrap">${e.price ? tl(e.price) : "—"}</td><td>${dur(e)}</td></tr>`; }).join("")}
+   </tbody></table>
+   <div class="pt"><div><span>Toplam iş</span><b>${list.length}</b></div><div><span>Toplam tutar</span><b>${tl(tot)}</b></div><div><span>Ödenen</span><b>${tl(paid)}</b></div><div class="pk"><span>Kalan</span><b>${tl(tot - paid)}</b></div></div>
+   <div class="pf">Oluşturulma: ${new Date().toLocaleDateString("tr-TR")}</div>`;
+  const wrap = document.createElement("div"); wrap.className = "pdfwrap"; wrap.appendChild(el); document.body.appendChild(wrap);
+  try {
+    if (!window.html2pdf) await loadScript("https://cdnjs.cloudflare.com/ajax/libs/html2pdf.js/0.10.1/html2pdf.bundle.min.js");
+    const fname = `${n} - ${AYLAR[mo - 1]} ${y}.pdf`.replace(/[\\/:*?"<>|]/g, "");
+    const blob = await html2pdf().set({ margin: [12, 12, 14, 12], image: { type: "jpeg", quality: 0.96 }, html2canvas: { scale: 2, backgroundColor: "#ffffff" }, jsPDF: { unit: "mm", format: "a4" }, pagebreak: { mode: ["css", "legacy"], avoid: "tr" } }).from(el).outputPdf("blob");
+    saveFile(fname, blob);
+  } catch (err) { alert("PDF oluşturulamadı. İnternet bağlantını kontrol et."); }
+  wrap.remove();
+}
 
 // ---------- SAĞ TIK MENÜSÜ (telefonda basılı tut) ----------
 const refOf = x => x.t === "ev" ? "ev:" + x.o.id : x.t === "inst" ? "inst:" + x.d.id + ":" + x.o.id : "exp:" + x.o.id;
