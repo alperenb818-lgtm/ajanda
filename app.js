@@ -230,15 +230,31 @@ function clientPanel(n) {
 function toggleClient(n) { st.open[norm(n)] = !st.open[norm(n)]; render(); }
 function newJobFor(n) { editEvent(null, today()); $("#e_client").value = n; $("#e_title").focus(); }
 function editClient(n) {
+  const q = n ? esc(n).replace(/'/g, "\\'") : "";
   openModal(`<h2>${n ? "Müşteriyi düzenle" : "Yeni müşteri"}</h2>
   <div class="f"><label>Müşteri adı</label><input id="c_name" value="${esc(n)}" placeholder="Bayramlar Koleji"></div>
-  <div class="acts"><div>${n ? `<button class="btn2 danger" onclick="delClient('${esc(n).replace(/'/g, "\\'")}')">Sil</button>` : ""}</div><div class="row-c"><button class="btn2" onclick="closeModal()">Vazgeç</button><button class="btn" onclick="saveClient('${n ? esc(n).replace(/'/g, "\\'") : ""}')">Kaydet</button></div></div>`);
+  ${n ? "" : `<div class="sub" style="margin:14px 0 8px;font-weight:600;color:var(--tx)">İş bilgisi <span style="font-weight:400;color:var(--mu)">(istersen boş bırak)</span></div>
+  <div class="f"><label>Yapılan iş</label><input id="c_title" placeholder="Mezuniyet çekimi"></div>
+  <div class="f2"><div class="f"><label>Tarih</label><input type="date" id="c_date" value="${today()}"></div><div class="f"><label>Ücret (₺)</label><input type="number" inputmode="decimal" id="c_price"></div></div>
+  <div class="f2"><div class="f"><label>Ödeme</label><select id="c_pay" onchange="$('#c_kapf').style.display=this.value==='kapora'?'':'none'"><option value="">Ödenmedi</option><option value="kapora">Kapora alındı</option><option value="ok">Ödendi</option></select></div>
+  <div class="f" id="c_kapf" style="display:none"><label>Kapora (₺)</label><input type="number" inputmode="decimal" id="c_kap"></div></div>
+  <div class="f"><label>Linkler (her satıra bir link)</label><textarea id="c_links" rows="2" placeholder="https://drive.google.com/..."></textarea></div>
+  <div class="f"><label>Not</label><textarea id="c_note" rows="2" placeholder="Telefon, adres, anlaşma detayı…"></textarea></div>`}
+  <div class="acts"><div>${n ? `<button class="btn2 danger" onclick="delClient('${q}')">Sil</button>` : ""}</div><div class="row-c"><button class="btn2" onclick="closeModal()">Vazgeç</button><button class="btn" onclick="saveClient('${q}')">Kaydet</button></div></div>`);
+  setTimeout(() => $("#c_name")?.focus(), 30);
 }
 function saveClient(old) {
   const name = fv("c_name"); if (!name) return alert("Bir isim gir.");
-  db.clients = (db.clients || []).filter(c => norm(c.name) !== norm(old) && norm(c.name) !== norm(name));
-  db.clients.push({ name });
-  if (old) db.events.forEach(e => { if (norm(e.client) === norm(old)) e.client = name; });
+  db.clients ||= [];
+  const ex = db.clients.find(c => norm(c.name) === norm(old || name)), dup = db.clients.find(c => norm(c.name) === norm(name) && c !== ex);
+  if (ex) { ex.name = name; if (dup) { ex.payments = [...(ex.payments || []), ...(dup.payments || [])]; db.clients = db.clients.filter(c => c !== dup); } }
+  else if (!dup) db.clients.push({ name });
+  if (old && norm(old) !== norm(name)) { db.events.forEach(e => { if (norm(e.client) === norm(old)) e.client = name; }); if (db.notes?.["musteri:" + norm(old)]) { db.notes["musteri:" + norm(name)] = db.notes["musteri:" + norm(old)]; delete db.notes["musteri:" + norm(old)]; } }
+  if (!old) {
+    const title = fv("c_title"), price = +fv("c_price") || 0, links = parseLinks(fv("c_links")), note = fv("c_note");
+    if (title || price || links.length) db.events.push({ id: uid(), title: title || "İş", date: fv("c_date") || today(), time: "", kind: "cekim", place: "", client: name, price, pay: fv("c_pay"), kapora: +fv("c_kap") || 0, note: "", links, showCal: false });
+    if (note) (db.notes ||= {})["musteri:" + norm(name)] = note;
+  }
   st.open[norm(name)] = true; closeModal(); save();
 }
 function delClient(n) {
@@ -407,7 +423,7 @@ function importData(inp) {
 
 // ---------- GÜNCELLEME UYARISI ----------
 // Her yayında hem APP_VER hem version.json aynı sayıya yükseltilir.
-const APP_VER = "24";
+const APP_VER = "25";
 async function checkUpdate() {
   try {
     const { v } = await (await fetch("version.json?t=" + Date.now(), { cache: "no-store" })).json();
