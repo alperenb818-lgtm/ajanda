@@ -347,7 +347,7 @@ function exportData() {
 }
 function importData(inp) {
   const f = inp.files[0]; if (!f) return;
-  f.text().then(t => { try { const d = JSON.parse(t); if (confirm("Mevcut veriler yedekle değiştirilsin mi?")) { db = Object.assign({ events: [], debts: [], expenses: [] }, d); save(); } } catch { alert("Dosya okunamadı."); } });
+  f.text().then(t => { try { const d = JSON.parse(t); if (d.merge) { const names = new Set(db.debts.map(x => x.name)); const add = (d.debts || []).filter(x => !names.has(x.name)); db.debts.push(...add); save(); return alert(add.length + " borç eklendi."); } if (confirm("Mevcut veriler yedekle değiştirilsin mi?")) { db = Object.assign({ events: [], debts: [], expenses: [] }, d); save(); } } catch { alert("Dosya okunamadı."); } });
 }
 
 document.querySelectorAll("#nav button").forEach(b => b.onclick = () => { st.view = b.dataset.view; render(); });
@@ -358,7 +358,7 @@ navigator.serviceWorker?.addEventListener("controllerchange", () => { if (!windo
 
 // ---------- GÜNCELLEME UYARISI ----------
 // Her yayında hem APP_VER hem version.json aynı sayıya yükseltilir.
-const APP_VER = "7";
+const APP_VER = "8";
 async function checkUpdate() {
   try {
     const { v } = await (await fetch("version.json?t=" + Date.now(), { cache: "no-store" })).json();
