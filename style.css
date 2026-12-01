@@ -201,3 +201,4 @@ main{flex:1;overflow:auto;padding:20px 24px 40px}
 .pdfdoc .psub{display:flex;gap:14px;justify-content:flex-end;align-items:baseline;padding:6px 6px 0;font-size:11px;color:#666}
 .pdfdoc .psub b{color:#111;font-size:12.5px}
 .pays{margin:14px 0 4px}
+#toast{bottom:80px}

@@ -53,7 +53,7 @@ function merge3(b, l, r) {
   b ||= {}; const lw = (l.updated || 0) >= (r.updated || 0), id = x => x.id, cn = x => norm(x.name);
   return { events: mergeKeyed(b.events, l.events, r.events, id, lw), debts: mergeKeyed(b.debts, l.debts, r.debts, id, lw), expenses: mergeKeyed(b.expenses, l.expenses, r.expenses, id, lw),
     pages: mergeKeyed(b.pages, l.pages, r.pages, id, lw), clients: mergeKeyed(b.clients, l.clients, r.clients, cn, lw),
-    notes: mergeObj(b.notes, l.notes, r.notes, lw), settings: mergeObj(b.settings, l.settings, r.settings, lw), updated: Math.max(l.updated || 0, r.updated || 0) };
+    trash: mergeKeyed(b.trash, l.trash, r.trash, x => x.id, lw), notes: mergeObj(b.notes, l.notes, r.notes, lw), settings: mergeObj(b.settings, l.settings, r.settings, lw), updated: Math.max(l.updated || 0, r.updated || 0) };
 }
 const strip = d => { const { updated, ...rest } = d; return J(rest); };
 let syncing = false, again = false;
@@ -242,6 +242,7 @@ function saveClient(old) {
 function delClient(n) {
   const c = clientJobs(n).length;
   if (!confirm(c ? `${n} silinsin mi? ${c} işi takvimde kalır, sadece müşteri adı kaldırılır.` : `${n} silinsin mi?`)) return;
+  trashPut("client", (db.clients || []).find(x => norm(x.name) === norm(n)) || { name: n }, { events: clientJobs(n).map(e => e.id), note: db.notes?.["musteri:" + norm(n)] });
   db.clients = (db.clients || []).filter(x => norm(x.name) !== norm(n));
   db.events.forEach(e => { if (norm(e.client) === norm(n)) e.client = ""; });
   closeModal(); save();
@@ -286,7 +287,7 @@ function vGider(tabs) {
 }
 
 function vAyar() {
-  return `<div class="top"><h1>Ayarlar</h1></div>${appearancePanel()}<div class="stat" style="margin-bottom:10px"><label class="row-c" style="cursor:pointer;justify-content:space-between"><span><b style="font-weight:600">Kredi taksitlerini takvimde göster</b><div class="l">Kapalıyken taksitler sadece Borçlar sayfasında görünür.</div></span><input type="checkbox" style="width:auto" ${db.settings?.showInst ? "checked" : ""} onchange="(db.settings ||= {}).showInst = this.checked; save()"></label></div><div class="stat" style="margin-bottom:10px"><b style="font-weight:600">PDF başlığı</b><div class="l" style="margin:4px 0 8px">Müşteriye gönderdiğin aylık dökümlerin üstünde görünecek ad.</div><input value="${esc(db.settings?.brand || "")}" placeholder="Alperen · Fotoğraf & Video" onchange="(db.settings ||= {}).brand = this.value.trim(); saveQuiet()"></div>
+  return `<div class="top"><h1>Ayarlar</h1></div>${trashPanel()}${appearancePanel()}<div class="stat" style="margin-bottom:10px"><label class="row-c" style="cursor:pointer;justify-content:space-between"><span><b style="font-weight:600">Kredi taksitlerini takvimde göster</b><div class="l">Kapalıyken taksitler sadece Borçlar sayfasında görünür.</div></span><input type="checkbox" style="width:auto" ${db.settings?.showInst ? "checked" : ""} onchange="(db.settings ||= {}).showInst = this.checked; save()"></label></div><div class="stat" style="margin-bottom:10px"><b style="font-weight:600">PDF başlığı</b><div class="l" style="margin:4px 0 8px">Müşteriye gönderdiğin aylık dökümlerin üstünde görünecek ad.</div><input value="${esc(db.settings?.brand || "")}" placeholder="Alperen · Fotoğraf & Video" onchange="(db.settings ||= {}).brand = this.value.trim(); saveQuiet()"></div>
   <div class="stat" style="margin-bottom:10px"><b style="font-weight:600">Telefon ↔ Mac eşitleme</b>
   ${sync.token ? `<div class="l" style="margin:4px 0 10px">Açık. Durum: <span id="syncst">${syncMsg || "—"}</span></div><div class="row-c"><button class="btn" onclick="pull()">Şimdi eşitle</button><button class="btn2 danger" onclick="disconnectSync()">Kapat</button></div>`
     : `<div class="l" style="margin:4px 0 10px">GitHub'da sadece "gist" izni olan bir anahtar (token) oluştur ve buraya yapıştır. Her cihazda bir kez yapılır.</div>
@@ -344,7 +345,7 @@ function saveEvent(id) {
   if (id) Object.assign(db.events.find(x => x.id === id), o); else db.events.push({ id: uid(), ...o });
   st.sel = o.date; st.cur = parse(o.date); closeModal(); save();
 }
-function delEvent(id) { if (confirm("Bu kayıt silinsin mi?")) { db.events = db.events.filter(x => x.id !== id); closeModal(); save(); } }
+function delEvent(id) { if (confirm("Bu kayıt silinsin mi?")) { trashPut("event", db.events.find(x => x.id === id)); db.events = db.events.filter(x => x.id !== id); closeModal(); save(); } }
 
 function editDebt(id) {
   const d = id ? db.debts.find(x => x.id === id) : null;
@@ -368,7 +369,7 @@ function saveDebt(id) {
   }
   db.debts.push({ id: uid(), name, inst }); closeModal(); save();
 }
-function delDebt(id) { if (confirm("Bu borç ve tüm taksitleri silinsin mi?")) { db.debts = db.debts.filter(x => x.id !== id); closeModal(); save(); } }
+function delDebt(id) { if (confirm("Bu borç ve tüm taksitleri silinsin mi?")) { trashPut("debt", db.debts.find(x => x.id === id)); db.debts = db.debts.filter(x => x.id !== id); closeModal(); save(); } }
 
 function editExp(id) {
   const x = id ? db.expenses.find(e => e.id === id) : { date: today() };
@@ -382,7 +383,7 @@ function saveExp(id) {
   if (id) Object.assign(db.expenses.find(e => e.id === id), o); else db.expenses.push({ id: uid(), paid: false, ...o });
   closeModal(); save();
 }
-function delExp(id) { if (confirm("Bu gider silinsin mi?")) { db.expenses = db.expenses.filter(e => e.id !== id); closeModal(); save(); } }
+function delExp(id) { if (confirm("Bu gider silinsin mi?")) { trashPut("expense", db.expenses.find(e => e.id === id)); db.expenses = db.expenses.filter(e => e.id !== id); closeModal(); save(); } }
 
 function exportData() {
   const a = document.createElement("a");
@@ -403,7 +404,7 @@ function importData(inp) {
 
 // ---------- GÜNCELLEME UYARISI ----------
 // Her yayında hem APP_VER hem version.json aynı sayıya yükseltilir.
-const APP_VER = "20";
+const APP_VER = "21";
 async function checkUpdate() {
   try {
     const { v } = await (await fetch("version.json?t=" + Date.now(), { cache: "no-store" })).json();
@@ -505,7 +506,7 @@ function vNotlar() {
    <button class="addb" onclick="addBlock()">+ Blok ekle</button></section></div>`;
 }
 function newPage() { const p = { id: uid(), title: "", blocks: [{ id: uid(), type: "p", text: "" }] }; db.pages.push(p); st.page = p.id; save(); setTimeout(() => $(".ptitle")?.focus(), 50); }
-function delPage(id) { if (!confirm("Bu sayfa silinsin mi?")) return; db.pages = db.pages.filter(p => p.id !== id); st.page = null; save(); }
+function delPage(id) { if (!confirm("Bu sayfa silinsin mi?")) return; trashPut("page", db.pages.find(p => p.id === id)); db.pages = db.pages.filter(p => p.id !== id); st.page = null; save(); }
 function focusBlock(id, end) {
   const el = document.querySelector(`.bx[data-id="${id}"]`); if (!el) return; el.focus();
   if (end) { const r = document.createRange(); r.selectNodeContents(el); r.collapse(false); const s = getSelection(); s.removeAllRanges(); s.addRange(r); }
@@ -522,7 +523,7 @@ function blockMenu(id) {
   <div class="acts"><button class="btn2 danger" onclick="delBlock('${id}')">Sil</button><div class="row-c"><button class="btn2" onclick="dupBlock('${id}')">Çoğalt</button><button class="btn2" onclick="closeModal()">Kapat</button></div></div>`);
 }
 function setType(id, t) { curPage().blocks.find(x => x.id === id).type = t; closeModal(); save(); focusBlock(id, true); }
-function delBlock(id) { const pg = curPage(); pg.blocks = pg.blocks.filter(x => x.id !== id); if (!pg.blocks.length) pg.blocks.push({ id: uid(), type: "p", text: "" }); closeModal(); save(); }
+function delBlock(id) { const pg = curPage(); trashPut("block", pg.blocks.find(x => x.id === id), { page: pg.id, at: pg.blocks.findIndex(x => x.id === id) }); pg.blocks = pg.blocks.filter(x => x.id !== id); if (!pg.blocks.length) pg.blocks.push({ id: uid(), type: "p", text: "" }); closeModal(); save(); }
 function dupBlock(id) { const pg = curPage(), i = pg.blocks.findIndex(x => x.id === id); pg.blocks.splice(i + 1, 0, { ...pg.blocks[i], id: uid() }); closeModal(); save(); }
 const SHORT = { "# ": "h1", "## ": "h2", "[] ": "todo", "- ": "li", "* ": "li", "> ": "quote" };
 
@@ -619,7 +620,42 @@ function savePayment(n, id) {
   c.payments ||= []; if (id) Object.assign(c.payments.find(x => x.id === id), o); else c.payments.push({ id: uid(), ...o });
   closeModal(); save();
 }
-function delPayment(n, id) { if (!confirm("Bu ödeme silinsin mi?")) return; const c = clientObj(n); c.payments = c.payments.filter(x => x.id !== id); closeModal(); save(); }
+function delPayment(n, id) { if (!confirm("Bu ödeme silinsin mi?")) return; const c = clientObj(n); trashPut("payment", c.payments.find(x => x.id === id), { client: n }); c.payments = c.payments.filter(x => x.id !== id); closeModal(); save(); }
+
+// ---------- ÇÖP KUTUSU (3 gün) ----------
+const TRASH_DAYS = 3, TT = { event: "İş", debt: "Borç", expense: "Gider", page: "Not sayfası", block: "Not satırı", client: "Müşteri", payment: "Ödeme" };
+function trashPut(type, item, meta = {}) {
+  if (!item) return;
+  db.trash ||= []; const t = { id: uid(), type, at: Date.now(), item: JSON.parse(JSON.stringify(item)), meta };
+  db.trash.unshift(t); toast(`${TT[type]} silindi`, () => restoreTrash(t.id));
+}
+const trashLabel = t => { const i = t.item; return i.title || i.name || (i.amount ? tl(i.amount) : "") || (i.text || "").slice(0, 40) || "Adsız"; };
+function purgeTrash() { const lim = Date.now() - TRASH_DAYS * 864e5, n = (db.trash || []).length; db.trash = (db.trash || []).filter(t => t.at > lim); if (db.trash.length !== n) saveQuiet(); }
+function restoreTrash(id) {
+  const t = (db.trash || []).find(x => x.id === id); if (!t) return;
+  const it = t.item, m = t.meta || {};
+  if (t.type === "event") db.events.push(it);
+  else if (t.type === "debt") db.debts.push(it);
+  else if (t.type === "expense") db.expenses.push(it);
+  else if (t.type === "page") (db.pages ||= []).push(it);
+  else if (t.type === "block") { const pg = (db.pages || []).find(p => p.id === m.page); if (pg) pg.blocks.splice(Math.min(m.at ?? pg.blocks.length, pg.blocks.length), 0, it); else (db.pages ||= []).push({ id: uid(), title: "Geri getirilenler", blocks: [it] }); }
+  else if (t.type === "client") { (db.clients ||= []).push(it); (m.events || []).forEach(eid => { const e = db.events.find(x => x.id === eid); if (e) e.client = it.name; }); if (m.note) (db.notes ||= {})["musteri:" + norm(it.name)] = m.note; }
+  else if (t.type === "payment") { const c = clientObj(m.client); (c.payments ||= []).push(it); }
+  db.trash = db.trash.filter(x => x.id !== id); save(); toast(`${TT[t.type]} geri getirildi`);
+}
+function trashPanel() {
+  purgeTrash(); const list = db.trash || [];
+  const left = t => { const h = Math.max(0, Math.ceil((t.at + TRASH_DAYS * 864e5 - Date.now()) / 36e5)); return h > 24 ? Math.ceil(h / 24) + " gün" : h + " saat"; };
+  return `<div class="stat" style="margin-bottom:10px"><b style="font-weight:600">🗑 Son silinenler</b><div class="l" style="margin:4px 0 8px">Sildiğin her şey 3 gün burada kalır, sonra kendiliğinden kalıcı silinir.</div>
+  ${list.length ? list.map(t => `<div class="job"><div class="bd"><div>${esc(trashLabel(t))}</div><div class="sub">${TT[t.type]} · ${new Date(t.at).toLocaleString("tr-TR", { day: "numeric", month: "long", hour: "2-digit", minute: "2-digit" })} · ${left(t)} kaldı</div></div><button class="btn2" onclick="restoreTrash('${t.id}')">Geri getir</button></div>`).join("") : `<div class="sub">Çöp kutusu boş.</div>`}</div>`;
+}
+let toastT;
+function toast(msg, undo) {
+  $("#toast")?.remove(); clearTimeout(toastT);
+  const d = document.createElement("div"); d.id = "toast"; d.className = "upd"; d.innerHTML = `<span>${esc(msg)}</span>${undo ? "<b>Geri al</b>" : ""}`;
+  if (undo) d.querySelector("b").onclick = () => { d.remove(); undo(); };
+  document.body.appendChild(d); toastT = setTimeout(() => d.remove(), undo ? 7000 : 2500);
+}
 
 // ---------- LİNKLER ----------
 const parseLinks = t => (t || "").split(/[\s,]+/).map(x => x.trim()).filter(x => x.includes(".")).map(x => /^https?:\/\//i.test(x) ? x : "https://" + x);
@@ -714,12 +750,12 @@ function ctxItems(ref) {
     const e = db.events.find(x => x.id === a); if (!e) return [];
     return [["✎ Düzenle", () => editEvent(a)], ["⧉ Çoğalt", () => { db.events.push({ ...e, id: uid() }); save(); }], ["🔗 Link ekle", () => addLinkPrompt(a)],
       ...(e.price ? [[e.pay === "ok" ? "○ Ödenmedi yap" : "✓ Ödendi yap", () => cyclePay(a)]] : []),
-      ["🗑 Sil", () => { if (confirm(`"${e.title}" silinsin mi?`)) { db.events = db.events.filter(x => x.id !== a); save(); } }, "danger"]];
+      ["🗑 Sil", () => { if (confirm(`"${e.title}" silinsin mi?`)) { trashPut("event", e); db.events = db.events.filter(x => x.id !== a); save(); } }, "danger"]];
   }
   if (t === "inst") { const d = db.debts.find(x => x.id === a), i = d?.inst.find(x => x.id === b); if (!i) return [];
     return [[i.paid ? "○ Ödenmedi yap" : "✓ Ödendi yap", () => toggleInst(a, b)], ["✎ Borcu düzenle", () => editDebt(a)]]; }
   const x = db.expenses.find(e => e.id === a); if (!x) return [];
-  return [[x.paid ? "○ Ödenmedi yap" : "✓ Ödendi yap", () => toggleExp(a)], ["✎ Düzenle", () => editExp(a)], ["🗑 Sil", () => { if (confirm(`"${x.name}" silinsin mi?`)) { db.expenses = db.expenses.filter(e => e.id !== a); save(); } }, "danger"]];
+  return [[x.paid ? "○ Ödenmedi yap" : "✓ Ödendi yap", () => toggleExp(a)], ["✎ Düzenle", () => editExp(a)], ["🗑 Sil", () => { if (confirm(`"${x.name}" silinsin mi?`)) { trashPut("expense", x); db.expenses = db.expenses.filter(e => e.id !== a); save(); } }, "danger"]];
 }
 function closeCtx() { $("#ctx")?.remove(); }
 function openCtx(ref, x, y) {
@@ -741,6 +777,7 @@ addEventListener("keydown", e => { if (e.key === "Escape") closeCtx(); });
 addEventListener("scroll", closeCtx, true);
 
 // ---------- BAŞLAT ----------
+purgeTrash();
 applyAppearance();
 applyNavOrder();
 document.querySelectorAll("#nav button").forEach(b => b.onclick = () => { st.view = b.dataset.view; render(); });
