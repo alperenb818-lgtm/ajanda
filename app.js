@@ -350,13 +350,19 @@ function exportData() {
 }
 function importData(inp) {
   const f = inp.files[0]; if (!f) return;
-  f.text().then(t => { try { const d = JSON.parse(t); if (d.merge) { const names = new Set(db.debts.map(x => x.name)); const add = (d.debts || []).filter(x => !names.has(x.name)); db.debts.push(...add); save(); return alert(add.length + " borç eklendi."); } if (confirm("Mevcut veriler yedekle değiştirilsin mi?")) { db = Object.assign({ events: [], debts: [], expenses: [] }, d); save(); } } catch { alert("Dosya okunamadı."); } });
+  f.text().then(t => { try { const d = JSON.parse(t); if (d.merge) {
+        const names = new Set(db.debts.map(x => x.name)), dAdd = (d.debts || []).filter(x => !names.has(x.name)); db.debts.push(...dAdd);
+        const ids = new Set(db.events.map(x => x.id)), eAdd = (d.events || []).filter(x => !ids.has(x.id)); db.events.push(...eAdd);
+        db.clients ||= []; (d.clients || []).forEach(c => { if (!db.clients.some(x => norm(x.name) === norm(c.name))) db.clients.push(c); });
+        db.notes ||= {}; Object.entries(d.notes || {}).forEach(([k, v]) => { if (!(db.notes[k] || "").includes(v)) db.notes[k] = [db.notes[k], v].filter(Boolean).join("\n"); });
+        save(); const msg = [dAdd.length && dAdd.length + " borç", eAdd.length && eAdd.length + " iş"].filter(Boolean).join(", "); return alert(msg ? msg + " eklendi." : "Bu kayıtlar zaten ekli.");
+      } if (confirm("Mevcut veriler yedekle değiştirilsin mi?")) { db = Object.assign({ events: [], debts: [], expenses: [] }, d); save(); } } catch { alert("Dosya okunamadı."); } });
 }
 
 
 // ---------- GÜNCELLEME UYARISI ----------
 // Her yayında hem APP_VER hem version.json aynı sayıya yükseltilir.
-const APP_VER = "14";
+const APP_VER = "15";
 async function checkUpdate() {
   try {
     const { v } = await (await fetch("version.json?t=" + Date.now(), { cache: "no-store" })).json();
