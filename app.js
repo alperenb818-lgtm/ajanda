@@ -146,10 +146,11 @@ const collected = e => e.pay === "ok" ? +e.price || 0 : e.pay === "kapora" ? +e.
 function vMusteri() {
   const jobs = db.events.filter(e => +e.price > 0).sort((a, b) => b.date.localeCompare(a.date));
   const ay = today().slice(0, 7);
-  const bekleyen = jobs.reduce((s, e) => s + remaining(e), 0);
-  const buAy = jobs.filter(e => e.date.startsWith(ay)).reduce((s, e) => s + collected(e), 0);
-  const toplam = jobs.reduce((s, e) => s + collected(e), 0);
-  const F = { hepsi: () => true, no: n => clientJobs(n).some(e => remaining(e) > 0), ok: n => !clientJobs(n).some(e => remaining(e) > 0) };
+  const pays = (db.clients || []).flatMap(c => c.payments || []);
+  const bekleyen = clientNames().reduce((s, n) => s + clientLeft(n), 0);
+  const buAy = jobs.filter(e => e.date.startsWith(ay)).reduce((s, e) => s + collected(e), 0) + pays.filter(p => p.date.startsWith(ay)).reduce((s, p) => s + +p.amount, 0);
+  const toplam = jobs.reduce((s, e) => s + collected(e), 0) + pays.reduce((s, p) => s + +p.amount, 0);
+  const F = { hepsi: () => true, no: n => clientLeft(n) > 0, ok: n => clientLeft(n) <= 0 };
   const ord = (db.settings?.clientOrder || []);
   const names = clientNames().filter(F[st.musteriF]).sort((a, b) => { const ia = ord.indexOf(norm(a)), ib = ord.indexOf(norm(b)); return (ia < 0 ? 1e9 : ia) - (ib < 0 ? 1e9 : ib); });
   return `<div class="top"><h1>Müşteriler</h1><button class="btn" onclick="editClient()">+ Müşteri ekle</button></div>
@@ -172,7 +173,7 @@ const clientJobs = n => db.events.filter(e => norm(e.client) === norm(n)).sort((
 st.open = st.open || {};
 function clientPanel(n) {
   const jobs = clientJobs(n), open = st.open[norm(n)], q = esc(n).replace(/'/g, "\\'");
-  const tot = jobs.reduce((s, e) => s + (+e.price || 0), 0), left = jobs.reduce((s, e) => s + remaining(e), 0);
+  const tot = jobs.reduce((s, e) => s + (+e.price || 0), 0), left = clientLeft(n);
   const ini = n.split(/\s+/).map(w => w[0]).slice(0, 2).join("").toLocaleUpperCase("tr");
   return `<div class="cp ${open ? "open" : ""}" data-sort="${esc(norm(n))}">
    <div class="cph" onclick="toggleClient('${q}')"><span class="grip" title="Sürükle">⋮⋮</span><span class="av">${esc(ini)}</span>
@@ -180,6 +181,7 @@ function clientPanel(n) {
     ${left > 0 ? `<span class="pill p-no">Kalan ${tl(left)}</span>` : jobs.length ? `<span class="pill p-ok">Tamam</span>` : ""}<span class="cv">›</span></div>
    ${open ? `<div class="cpb">
     ${jobs.length ? monthGroups(n, jobs) : `<div class="sub" style="padding:8px 2px">Henüz iş yok.</div>`}
+    ${paymentsBox(n)}
     ${noteBox("musteri:" + norm(n), "Bu müşteriye not ekle…")}
     <div class="row-c" style="margin-top:8px"><button class="btn2" onclick="newJobFor('${q}')">+ İş ekle</button><button class="btn2" onclick="editClient('${q}')">Düzenle</button></div>
    </div>` : ""}</div>`;
@@ -353,16 +355,16 @@ function importData(inp) {
   f.text().then(t => { try { const d = JSON.parse(t); if (d.merge) {
         const names = new Set(db.debts.map(x => x.name)), dAdd = (d.debts || []).filter(x => !names.has(x.name)); db.debts.push(...dAdd);
         const ids = new Set(db.events.map(x => x.id)), eAdd = (d.events || []).filter(x => !ids.has(x.id)); db.events.push(...eAdd);
-        db.clients ||= []; (d.clients || []).forEach(c => { if (!db.clients.some(x => norm(x.name) === norm(c.name))) db.clients.push(c); });
+        db.clients ||= []; let pAdd = 0; (d.clients || []).forEach(c => { const ex = db.clients.find(x => norm(x.name) === norm(c.name)); if (!ex) { db.clients.push(c); pAdd += (c.payments || []).length; return; } (c.payments || []).forEach(p => { ex.payments ||= []; if (!ex.payments.some(q => q.id === p.id)) { ex.payments.push(p); pAdd++; } }); });
         db.notes ||= {}; Object.entries(d.notes || {}).forEach(([k, v]) => { if (!(db.notes[k] || "").includes(v)) db.notes[k] = [db.notes[k], v].filter(Boolean).join("\n"); });
-        save(); const msg = [dAdd.length && dAdd.length + " borç", eAdd.length && eAdd.length + " iş"].filter(Boolean).join(", "); return alert(msg ? msg + " eklendi." : "Bu kayıtlar zaten ekli.");
+        save(); const msg = [dAdd.length && dAdd.length + " borç", eAdd.length && eAdd.length + " iş", pAdd && pAdd + " ödeme"].filter(Boolean).join(", "); return alert(msg ? msg + " eklendi." : "Bu kayıtlar zaten ekli.");
       } if (confirm("Mevcut veriler yedekle değiştirilsin mi?")) { db = Object.assign({ events: [], debts: [], expenses: [] }, d); save(); } } catch { alert("Dosya okunamadı."); } });
 }
 
 
 // ---------- GÜNCELLEME UYARISI ----------
 // Her yayında hem APP_VER hem version.json aynı sayıya yükseltilir.
-const APP_VER = "15";
+const APP_VER = "16";
 async function checkUpdate() {
   try {
     const { v } = await (await fetch("version.json?t=" + Date.now(), { cache: "no-store" })).json();
@@ -553,6 +555,33 @@ function afterRender() {
 }
 
 
+// ---------- MÜŞTERİ ÖDEMELERİ (işe bağlı olmayan ara ödemeler) ----------
+function clientObj(n) { db.clients ||= []; let c = db.clients.find(x => norm(x.name) === norm(n)); if (!c) { c = { name: n }; db.clients.push(c); } return c; }
+const clientPaid = n => ((db.clients || []).find(x => norm(x.name) === norm(n))?.payments || []).reduce((s, p) => s + +p.amount, 0);
+const clientLeft = n => Math.max(0, clientJobs(n).reduce((s, e) => s + remaining(e), 0) - clientPaid(n));
+function paymentsBox(n) {
+  const c = (db.clients || []).find(x => norm(x.name) === norm(n)), ps = [...(c?.payments || [])].sort((a, b) => a.date.localeCompare(b.date)), q = esc(n).replace(/'/g, "\\'");
+  const open = clientJobs(n).reduce((s, e) => s + remaining(e), 0);
+  return `<div class="pays"><div class="mgh"><b>Ödemeler</b><span class="sub">${ps.length ? `${tl(clientPaid(n))} alındı · ödenmemiş işler ${tl(open)} → <b style="color:var(--red)">kalan ${tl(clientLeft(n))}</b>` : "İşe bağlı olmayan toplu ödemeleri buraya gir"}</span>
+    <button class="btn2 pdfb" onclick="event.stopPropagation();editPayment('${q}')">+ Ödeme ekle</button></div>
+    ${ps.map(p => { const d = parse(p.date); return `<div class="job" onclick="editPayment('${q}','${p.id}')"><div class="bd"><div style="color:var(--grn)">+ ${tl(p.amount)}</div><div class="sub">${d.getDate()} ${AYLAR[d.getMonth()]} ${d.getFullYear()}${p.note ? " · " + esc(p.note) : ""}</div></div></div>`; }).join("")}</div>`;
+}
+function editPayment(n, id) {
+  const c = clientObj(n), p = id ? c.payments.find(x => x.id === id) : { date: today(), amount: "", note: "" }, q = esc(n).replace(/'/g, "\\'");
+  openModal(`<h2>${id ? "Ödemeyi düzenle" : "Ödeme ekle"}</h2><div class="sub" style="margin:-8px 0 12px">${esc(n)}</div>
+  <div class="f2"><div class="f"><label>Tutar (₺)</label><input type="number" inputmode="decimal" id="p_amt" value="${p.amount}"></div><div class="f"><label>Tarih</label><input type="date" id="p_date" value="${p.date}"></div></div>
+  <div class="f"><label>Not</label><input id="p_note" value="${esc(p.note)}" placeholder="Nakit, havale…"></div>
+  <div class="acts"><div>${id ? `<button class="btn2 danger" onclick="delPayment('${q}','${id}')">Sil</button>` : ""}</div><div class="row-c"><button class="btn2" onclick="closeModal()">Vazgeç</button><button class="btn" onclick="savePayment('${q}','${id || ""}')">Kaydet</button></div></div>`);
+  setTimeout(() => $("#p_amt")?.focus(), 30);
+}
+function savePayment(n, id) {
+  const c = clientObj(n), o = { amount: +fv("p_amt") || 0, date: fv("p_date") || today(), note: fv("p_note") };
+  if (!o.amount) return $("#p_amt").focus();
+  c.payments ||= []; if (id) Object.assign(c.payments.find(x => x.id === id), o); else c.payments.push({ id: uid(), ...o });
+  closeModal(); save();
+}
+function delPayment(n, id) { if (!confirm("Bu ödeme silinsin mi?")) return; const c = clientObj(n); c.payments = c.payments.filter(x => x.id !== id); closeModal(); save(); }
+
 // ---------- LİNKLER ----------
 const parseLinks = t => (t || "").split(/[\s,]+/).map(x => x.trim()).filter(x => x.includes(".")).map(x => /^https?:\/\//i.test(x) ? x : "https://" + x);
 function linkLabel(u) {
@@ -619,11 +648,14 @@ async function clientPdf(n, months) {
      </tbody></table>
      ${months.length > 1 ? `<div class="psub"><span>${mName(m)} toplamı</span><b>${tl(tot)}</b><span>Ödenen ${tl(paid)}</span><span>Kalan ${tl(tot - paid)}</span></div>` : ""}</div>`;
   }).join("");
+  const cp = ((db.clients || []).find(x => norm(x.name) === norm(n))?.payments || []).filter(p => months.some(m => p.date.startsWith(m))).sort((a, b) => a.date.localeCompare(b.date));
+  const cpSum = cp.reduce((s, p) => s + +p.amount, 0); gPaid += cpSum;
+  const paySec = cp.length ? `<div class="psec"><div class="pmh"><b>Alınan ödemeler</b><span>${tl(cpSum)}</span></div><table><tbody>${cp.map(p => { const d = parse(p.date); return `<tr><td>${d.getDate()} ${AYLAR[d.getMonth()]} ${d.getFullYear()}</td><td>${esc(p.note || "Ödeme")}</td><td style="text-align:right">${tl(p.amount)}</td></tr>`; }).join("")}</tbody></table></div>` : "";
   const period = months.length === 1 ? mName(months[0]) : months.length === 2 ? `${mName(months[0])} – ${mName(months[1])}` : months.map(m => AYLAR[+m.slice(5) - 1]).join(", ") + " " + months.at(-1).slice(0, 4);
   const el = document.createElement("div"); el.className = "pdfdoc";
   el.innerHTML = `<div class="ph"><div><div class="pb">${esc(brand)}</div><div class="pm">${months.length > 1 ? "İş dökümü" : "Aylık iş dökümü"}</div></div><div style="text-align:right"><div class="pc">${esc(n)}</div><div class="pm">${esc(period)}</div></div></div>
-   ${sections}
-   <div class="pt"><div><span>${months.length > 1 ? "Genel toplam iş" : "Toplam iş"}</span><b>${gN}</b></div><div><span>Toplam tutar</span><b>${tl(gTot)}</b></div><div><span>Ödenen</span><b>${tl(gPaid)}</b></div><div class="pk"><span>Kalan</span><b>${tl(gTot - gPaid)}</b></div></div>
+   ${sections}${paySec}
+   <div class="pt"><div><span>${months.length > 1 ? "Genel toplam iş" : "Toplam iş"}</span><b>${gN}</b></div><div><span>Toplam tutar</span><b>${tl(gTot)}</b></div><div><span>Ödenen</span><b>${tl(gPaid)}</b></div><div class="pk"><span>Kalan</span><b>${tl(Math.max(0, gTot - gPaid))}</b></div></div>
    <div class="pf">Oluşturulma: ${new Date().toLocaleDateString("tr-TR")}</div>`;
   const wrap = document.createElement("div"); wrap.className = "pdfwrap"; wrap.appendChild(el); document.body.appendChild(wrap);
   try {
