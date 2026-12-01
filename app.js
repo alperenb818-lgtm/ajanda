@@ -293,12 +293,13 @@ function editEvent(id, date) {
   <div class="f"><label>Ödeme</label><select id="e_pay" onchange="$('#kapf').style.display=this.value==='kapora'?'':'none'"><option value="">Ödenmedi</option><option value="kapora">Kapora alındı</option><option value="ok">Ödendi</option></select></div></div>
   <div class="f" id="kapf" style="display:${e.pay === "kapora" ? "" : "none"}"><label>Kapora (₺)</label><input type="number" inputmode="decimal" id="e_kap" value="${e.kapora || ""}"></div>
   <div class="f"><label>Not</label><textarea id="e_note" rows="2">${esc(e.note)}</textarea></div>
+  <div class="f"><label>Linkler (her satıra bir link: Drive, YouTube, Instagram…)</label><textarea id="e_links" rows="2" placeholder="https://drive.google.com/...">${esc((e.links || []).join("\n"))}</textarea></div>
   ${e.place ? `<a href="https://maps.apple.com/?q=${encodeURIComponent(e.place)}" target="_blank" style="color:var(--blue);font-size:13px">📍 Haritada aç</a>` : ""}
   <div class="acts"><div>${id ? `<button class="btn2 danger" onclick="delEvent('${id}')">Sil</button>` : ""}</div><div class="row-c"><button class="btn2" onclick="closeModal()">Vazgeç</button><button class="btn" onclick="saveEvent('${id || ""}')">Kaydet</button></div></div>`);
   $("#e_kind").value = e.kind; $("#e_pay").value = e.pay || "";
 }
 function saveEvent(id) {
-  const o = { title: fv("e_title") || "Çekim", date: fv("e_date") || today(), time: fv("e_time"), kind: fv("e_kind"), place: fv("e_place"), client: fv("e_client"), price: +fv("e_price") || 0, pay: fv("e_pay"), kapora: +fv("e_kap") || 0, note: fv("e_note") };
+  const o = { title: fv("e_title") || "Çekim", date: fv("e_date") || today(), time: fv("e_time"), kind: fv("e_kind"), place: fv("e_place"), client: fv("e_client"), price: +fv("e_price") || 0, pay: fv("e_pay"), kapora: +fv("e_kap") || 0, note: fv("e_note"), links: parseLinks(fv("e_links")) };
   if (id) Object.assign(db.events.find(x => x.id === id), o); else db.events.push({ id: uid(), ...o });
   st.sel = o.date; st.cur = parse(o.date); closeModal(); save();
 }
@@ -355,7 +356,7 @@ function importData(inp) {
 
 // ---------- GÜNCELLEME UYARISI ----------
 // Her yayında hem APP_VER hem version.json aynı sayıya yükseltilir.
-const APP_VER = "11";
+const APP_VER = "12";
 async function checkUpdate() {
   try {
     const { v } = await (await fetch("version.json?t=" + Date.now(), { cache: "no-store" })).json();
@@ -546,11 +547,26 @@ function afterRender() {
 }
 
 
+// ---------- LİNKLER ----------
+const parseLinks = t => (t || "").split(/[\s,]+/).map(x => x.trim()).filter(x => x.includes(".")).map(x => /^https?:\/\//i.test(x) ? x : "https://" + x);
+function linkLabel(u) {
+  try { const x = new URL(u), h = x.hostname.replace(/^www\./, "");
+    const n = { "drive.google.com": "Drive", "youtube.com": "YouTube", "youtu.be": "YouTube", "instagram.com": "Instagram", "vimeo.com": "Vimeo", "wetransfer.com": "WeTransfer", "we.tl": "WeTransfer", "dropbox.com": "Dropbox", "icloud.com": "iCloud", "tiktok.com": "TikTok" }[h];
+    return n || h;
+  } catch { return u; }
+}
+const linkChips = e => (e.links || []).length ? `<div class="lks">${e.links.map(u => `<a class="lk" href="${esc(u)}" target="_blank" rel="noopener" onclick="event.stopPropagation()">🔗 ${esc(linkLabel(u))}</a>`).join("")}</div>` : "";
+function addLinkPrompt(id) {
+  const e = db.events.find(x => x.id === id), u = prompt("Link yapıştır (Drive, YouTube, Instagram…)");
+  if (!u) return; e.links = [...(e.links || []), ...parseLinks(u)]; save();
+}
+
 // ---------- MÜŞTERİ: AYLIK GRUPLAR VE PDF ----------
 function jobRow(e) {
   const d = parse(e.date);
   return `<div class="job" data-ref="ev:${e.id}" onclick="editEvent('${e.id}')">
-    <div class="bd"><div>${esc(e.title)}</div><div class="sub">${d.getDate()} ${AYLAR[d.getMonth()]} ${GUN_UZUN[d.getDay()]}${e.price ? " · " + tl(e.price) : ""}${e.pay === "kapora" ? " · kalan " + tl(remaining(e)) : ""}</div></div>
+    <div class="bd"><div>${esc(e.title)}</div><div class="sub">${d.getDate()} ${AYLAR[d.getMonth()]} ${GUN_UZUN[d.getDay()]}${e.price ? " · " + tl(e.price) : ""}${e.pay === "kapora" ? " · kalan " + tl(remaining(e)) : ""}</div>${linkChips(e)}</div>
+    <button class="ib lkadd" title="Link ekle" onclick="event.stopPropagation();addLinkPrompt('${e.id}')">🔗+</button>
     ${e.price ? `<button onclick="event.stopPropagation();cyclePay('${e.id}')">${payPill(e)}</button>` : ""}</div>`;
 }
 function monthGroups(n, jobs) {
@@ -576,7 +592,7 @@ async function monthPdf(n, m) {
   const el = document.createElement("div"); el.className = "pdfdoc";
   el.innerHTML = `<div class="ph"><div><div class="pb">${esc(brand)}</div><div class="pm">Aylık iş dökümü</div></div><div style="text-align:right"><div class="pc">${esc(n)}</div><div class="pm">${AYLAR[mo - 1]} ${y}</div></div></div>
    <table><thead><tr><th>#</th><th>Tarih</th><th>Yapılan iş</th><th>Yer</th><th style="text-align:right">Tutar</th><th>Durum</th></tr></thead><tbody>
-   ${list.map((e, i) => { const d = parse(e.date); return `<tr><td>${i + 1}</td><td>${d.getDate()} ${AYLAR[d.getMonth()]} ${y}<br><small>${GUN_UZUN[d.getDay()]}${e.time ? " · " + e.time : ""}</small></td><td>${esc(e.title)}${e.note ? `<br><small>${esc(e.note)}</small>` : ""}</td><td>${esc(e.place || "")}</td><td style="text-align:right;white-space:nowrap">${e.price ? tl(e.price) : "—"}</td><td>${dur(e)}</td></tr>`; }).join("")}
+   ${list.map((e, i) => { const d = parse(e.date); return `<tr><td>${i + 1}</td><td>${d.getDate()} ${AYLAR[d.getMonth()]} ${y}<br><small>${GUN_UZUN[d.getDay()]}${e.time ? " · " + e.time : ""}</small></td><td>${esc(e.title)}${e.note ? `<br><small>${esc(e.note)}</small>` : ""}${(e.links || []).map(u => `<br><a class="plk" href="${esc(u)}">${esc(linkLabel(u))} ↗ <span>${esc(u.replace(/^https?:\/\//, "").slice(0, 48))}${u.length > 56 ? "…" : ""}</span></a>`).join("")}</td><td>${esc(e.place || "")}</td><td style="text-align:right;white-space:nowrap">${e.price ? tl(e.price) : "—"}</td><td>${dur(e)}</td></tr>`; }).join("")}
    </tbody></table>
    <div class="pt"><div><span>Toplam iş</span><b>${list.length}</b></div><div><span>Toplam tutar</span><b>${tl(tot)}</b></div><div><span>Ödenen</span><b>${tl(paid)}</b></div><div class="pk"><span>Kalan</span><b>${tl(tot - paid)}</b></div></div>
    <div class="pf">Oluşturulma: ${new Date().toLocaleDateString("tr-TR")}</div>`;
@@ -584,7 +600,7 @@ async function monthPdf(n, m) {
   try {
     if (!window.html2pdf) await loadScript("https://cdnjs.cloudflare.com/ajax/libs/html2pdf.js/0.10.1/html2pdf.bundle.min.js");
     const fname = `${n} - ${AYLAR[mo - 1]} ${y}.pdf`.replace(/[\\/:*?"<>|]/g, "");
-    const blob = await html2pdf().set({ margin: [12, 12, 14, 12], image: { type: "jpeg", quality: 0.96 }, html2canvas: { scale: 2, backgroundColor: "#ffffff" }, jsPDF: { unit: "mm", format: "a4" }, pagebreak: { mode: ["css", "legacy"], avoid: "tr" } }).from(el).outputPdf("blob");
+    const blob = await html2pdf().set({ margin: [12, 12, 14, 12], image: { type: "jpeg", quality: 0.96 }, html2canvas: { scale: 2, backgroundColor: "#ffffff" }, jsPDF: { unit: "mm", format: "a4" }, enableLinks: true, pagebreak: { mode: ["css", "legacy"], avoid: "tr" } }).from(el).outputPdf("blob");
     saveFile(fname, blob);
   } catch (err) { alert("PDF oluşturulamadı. İnternet bağlantını kontrol et."); }
   wrap.remove();
@@ -596,7 +612,7 @@ function ctxItems(ref) {
   const [t, a, b] = ref.split(":");
   if (t === "ev") {
     const e = db.events.find(x => x.id === a); if (!e) return [];
-    return [["✎ Düzenle", () => editEvent(a)], ["⧉ Çoğalt", () => { db.events.push({ ...e, id: uid() }); save(); }],
+    return [["✎ Düzenle", () => editEvent(a)], ["⧉ Çoğalt", () => { db.events.push({ ...e, id: uid() }); save(); }], ["🔗 Link ekle", () => addLinkPrompt(a)],
       ...(e.price ? [[e.pay === "ok" ? "○ Ödenmedi yap" : "✓ Ödendi yap", () => cyclePay(a)]] : []),
       ["🗑 Sil", () => { if (confirm(`"${e.title}" silinsin mi?`)) { db.events = db.events.filter(x => x.id !== a); save(); } }, "danger"]];
   }
