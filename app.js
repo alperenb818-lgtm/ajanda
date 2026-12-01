@@ -95,12 +95,12 @@ const $ = s => document.querySelector(s);
 
 // Takvimde gösterilecek her şey: çekimler + borç taksitleri + giderler
 function itemsOn(date) {
-  const out = db.events.filter(e => e.date === date).map(e => ({ t: "ev", o: e, kind: e.kind, time: e.time || "", label: e.title, sub: [e.client, e.place].filter(Boolean).join(" · ") }));
+  const out = db.events.filter(e => e.date === date && !e.hideCal).map(e => ({ t: "ev", o: e, kind: e.kind, time: e.time || "", label: e.title, sub: [e.client, e.place].filter(Boolean).join(" · ") }));
   if (db.settings?.showInst) db.debts.forEach(d => d.inst.forEach(i => { if (i.date === date) out.push({ t: "inst", o: i, d, kind: "odeme", time: "", label: d.name + " " + tl(i.amount), sub: "Taksit", paid: i.paid }); }));
   db.expenses.forEach(x => { if (x.date === date) out.push({ t: "exp", o: x, kind: "odeme", time: "", label: x.name + " " + tl(x.amount), sub: "Gider", paid: x.paid }); });
   return out.sort((a, b) => (a.time || "99").localeCompare(b.time || "99"));
 }
-const dateSet = () => { const s = new Set(db.events.map(e => e.date)); if (db.settings?.showInst) db.debts.forEach(d => d.inst.forEach(i => s.add(i.date))); db.expenses.forEach(x => s.add(x.date)); return s; };
+const dateSet = () => { const s = new Set(db.events.filter(e => !e.hideCal).map(e => e.date)); if (db.settings?.showInst) db.debts.forEach(d => d.inst.forEach(i => s.add(i.date))); db.expenses.forEach(x => s.add(x.date)); return s; };
 
 // ---------- RENDER ----------
 function render() {
@@ -335,13 +335,14 @@ function editEvent(id, date) {
   <div class="f"><label>Ödeme</label><select id="e_pay" onchange="$('#kapf').style.display=this.value==='kapora'?'':'none'"><option value="">Ödenmedi</option><option value="kapora">Kapora alındı</option><option value="ok">Ödendi</option></select></div></div>
   <div class="f" id="kapf" style="display:${e.pay === "kapora" ? "" : "none"}"><label>Kapora (₺)</label><input type="number" inputmode="decimal" id="e_kap" value="${e.kapora || ""}"></div>
   <div class="f"><label>Not</label><textarea id="e_note" rows="2">${esc(e.note)}</textarea></div>
+  <label class="row-c" style="margin:4px 0 12px;cursor:pointer;font-size:13.5px"><input type="checkbox" id="e_hide" style="width:auto" ${e.hideCal ? "checked" : ""}> Ajandada (takvimde) gösterme · sadece Müşteriler'de görünsün</label>
   <div class="f"><label>Linkler (her satıra bir link: Drive, YouTube, Instagram…)</label><textarea id="e_links" rows="2" placeholder="https://drive.google.com/...">${esc((e.links || []).join("\n"))}</textarea></div>
   ${e.place ? `<a href="https://maps.apple.com/?q=${encodeURIComponent(e.place)}" target="_blank" style="color:var(--blue);font-size:13px">📍 Haritada aç</a>` : ""}
   <div class="acts"><div>${id ? `<button class="btn2 danger" onclick="delEvent('${id}')">Sil</button>` : ""}</div><div class="row-c"><button class="btn2" onclick="closeModal()">Vazgeç</button><button class="btn" onclick="saveEvent('${id || ""}')">Kaydet</button></div></div>`);
   $("#e_kind").value = e.kind; $("#e_pay").value = e.pay || "";
 }
 function saveEvent(id) {
-  const o = { title: fv("e_title") || "Çekim", date: fv("e_date") || today(), time: fv("e_time"), kind: fv("e_kind"), place: fv("e_place"), client: fv("e_client"), price: +fv("e_price") || 0, pay: fv("e_pay"), kapora: +fv("e_kap") || 0, note: fv("e_note"), links: parseLinks(fv("e_links")) };
+  const o = { title: fv("e_title") || "Çekim", date: fv("e_date") || today(), time: fv("e_time"), kind: fv("e_kind"), place: fv("e_place"), client: fv("e_client"), price: +fv("e_price") || 0, pay: fv("e_pay"), kapora: +fv("e_kap") || 0, note: fv("e_note"), links: parseLinks(fv("e_links")), hideCal: $("#e_hide").checked };
   if (id) Object.assign(db.events.find(x => x.id === id), o); else db.events.push({ id: uid(), ...o });
   st.sel = o.date; st.cur = parse(o.date); closeModal(); save();
 }
@@ -404,7 +405,7 @@ function importData(inp) {
 
 // ---------- GÜNCELLEME UYARISI ----------
 // Her yayında hem APP_VER hem version.json aynı sayıya yükseltilir.
-const APP_VER = "21";
+const APP_VER = "22";
 async function checkUpdate() {
   try {
     const { v } = await (await fetch("version.json?t=" + Date.now(), { cache: "no-store" })).json();
@@ -748,7 +749,7 @@ function ctxItems(ref) {
   const [t, a, b] = ref.split(":");
   if (t === "ev") {
     const e = db.events.find(x => x.id === a); if (!e) return [];
-    return [["✎ Düzenle", () => editEvent(a)], ["⧉ Çoğalt", () => { db.events.push({ ...e, id: uid() }); save(); }], ["🔗 Link ekle", () => addLinkPrompt(a)],
+    return [["✎ Düzenle", () => editEvent(a)], ["⧉ Çoğalt", () => { db.events.push({ ...e, id: uid() }); save(); }], ["🔗 Link ekle", () => addLinkPrompt(a)], [e.hideCal ? "📅 Ajandada göster" : "🙈 Ajandada gösterme", () => { e.hideCal = !e.hideCal; save(); }],
       ...(e.price ? [[e.pay === "ok" ? "○ Ödenmedi yap" : "✓ Ödendi yap", () => cyclePay(a)]] : []),
       ["🗑 Sil", () => { if (confirm(`"${e.title}" silinsin mi?`)) { trashPut("event", e); db.events = db.events.filter(x => x.id !== a); save(); } }, "danger"]];
   }
