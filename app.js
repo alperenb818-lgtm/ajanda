@@ -307,4 +307,5 @@ function importData(inp) {
 document.querySelectorAll("#nav button").forEach(b => b.onclick = () => { st.view = b.dataset.view; render(); });
 render();
 pull();
-if ("serviceWorker" in navigator && location.protocol !== "file:") navigator.serviceWorker.register("sw.js");
+if ("serviceWorker" in navigator && location.protocol !== "file:") navigator.serviceWorker.register("sw.js").then(r => r.update());
+navigator.serviceWorker?.addEventListener("controllerchange", () => { if (!window.__r) { window.__r = 1; location.reload(); } });
