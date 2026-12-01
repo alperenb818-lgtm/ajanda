@@ -356,7 +356,7 @@ function importData(inp) {
 
 // ---------- GÜNCELLEME UYARISI ----------
 // Her yayında hem APP_VER hem version.json aynı sayıya yükseltilir.
-const APP_VER = "13";
+const APP_VER = "14";
 async function checkUpdate() {
   try {
     const { v } = await (await fetch("version.json?t=" + Date.now(), { cache: "no-store" })).json();
@@ -575,38 +575,55 @@ function jobRow(e) {
     <button class="ib lkadd" title="Link ekle" onclick="event.stopPropagation();addLinkPrompt('${e.id}')">🔗+</button>
     ${e.price ? `<button onclick="event.stopPropagation();cyclePay('${e.id}')">${payPill(e)}</button>` : ""}</div>`;
 }
+st.pick = st.pick || {};
 function monthGroups(n, jobs) {
   const by = {}; jobs.forEach(e => (by[e.date.slice(0, 7)] ||= []).push(e));
-  const q = esc(n).replace(/'/g, "\\'");
-  return Object.keys(by).sort().reverse().map(m => {
+  const q = esc(n).replace(/'/g, "\\'"), k = norm(n), sel = st.pick[k] || [];
+  const months = Object.keys(by).sort().reverse();
+  const bar = months.length > 1 ? `<div class="pickbar"><span class="sub">${sel.length ? `${sel.length} ay seçili` : "Birden fazla ayı tek PDF yapmak için ayları işaretle"}</span>
+    ${sel.length ? `<button class="btn2" onclick="event.stopPropagation();st.pick['${esc(k)}']=[];render()">Temizle</button><button class="btn" onclick="event.stopPropagation();clientPdf('${q}',st.pick['${esc(k)}'])">⤓ Seçili ayların PDF'i</button>` : ""}</div>` : "";
+  return bar + months.map(m => {
     const list = by[m].sort((a, b) => a.date.localeCompare(b.date)), [y, mo] = m.split("-").map(Number);
-    const tot = list.reduce((s, e) => s + (+e.price || 0), 0), left = list.reduce((s, e) => s + remaining(e), 0);
-    return `<div class="mg"><div class="mgh"><b>${AYLAR[mo - 1]} ${y}</b><span class="sub">${list.length} iş · ${tl(tot)}${left ? ` · <span style="color:var(--red)">kalan ${tl(left)}</span>` : ""}</span>
-      <button class="btn2 pdfb" onclick="event.stopPropagation();monthPdf('${q}','${m}')">⤓ PDF indir</button></div>${list.map(jobRow).join("")}</div>`;
+    const tot = list.reduce((s, e) => s + (+e.price || 0), 0), left = list.reduce((s, e) => s + remaining(e), 0), on = sel.includes(m);
+    return `<div class="mg ${on ? "picked" : ""}"><div class="mgh">${months.length > 1 ? `<span class="chk ${on ? "on" : ""}" onclick="event.stopPropagation();pickMonth('${q}','${m}')">${on ? "✓" : ""}</span>` : ""}<b>${AYLAR[mo - 1]} ${y}</b><span class="sub">${list.length} iş · ${tl(tot)}${left ? ` · <span style="color:var(--red)">kalan ${tl(left)}</span>` : ""}</span>
+      <button class="btn2 pdfb" onclick="event.stopPropagation();clientPdf('${q}',['${m}'])">⤓ PDF indir</button></div>${list.map(jobRow).join("")}</div>`;
   }).join("");
 }
+function pickMonth(n, m) { const k = norm(n), a = st.pick[k] ||= []; const i = a.indexOf(m); i < 0 ? a.push(m) : a.splice(i, 1); render(); }
 function saveFile(name, blob) {
   const h = window.webkit?.messageHandlers?.saveFile;
   if (h) { const r = new FileReader(); r.onload = () => h.postMessage({ name, data: r.result.split(",")[1] }); return r.readAsDataURL(blob); }
   const a = document.createElement("a"); a.href = URL.createObjectURL(blob); a.download = name; document.body.appendChild(a); a.click(); a.remove();
 }
 function loadScript(src) { return new Promise((ok, no) => { const s = document.createElement("script"); s.src = src; s.onload = ok; s.onerror = no; document.head.appendChild(s); }); }
-async function monthPdf(n, m) {
-  const [y, mo] = m.split("-").map(Number), list = clientJobs(n).filter(e => e.date.startsWith(m)).sort((a, b) => a.date.localeCompare(b.date));
-  const tot = list.reduce((s, e) => s + (+e.price || 0), 0), paid = list.reduce((s, e) => s + collected(e), 0);
+const monthPdf = (n, m) => clientPdf(n, [m]);
+async function clientPdf(n, months) {
+  months = [...months].sort();
   const brand = db.settings?.brand || "AJANDA", dur = e => e.pay === "ok" ? "Ödendi" : e.pay === "kapora" ? "Kapora " + tl(e.kapora) : e.price ? "Ödenmedi" : "—";
+  const mName = m => { const [y, mo] = m.split("-").map(Number); return `${AYLAR[mo - 1]} ${y}`; };
+  const all = clientJobs(n);
+  let gTot = 0, gPaid = 0, gN = 0;
+  const sections = months.map(m => {
+    const list = all.filter(e => e.date.startsWith(m)).sort((a, b) => a.date.localeCompare(b.date));
+    const tot = list.reduce((s, e) => s + (+e.price || 0), 0), paid = list.reduce((s, e) => s + collected(e), 0);
+    gTot += tot; gPaid += paid; gN += list.length;
+    return `<div class="psec">${months.length > 1 ? `<div class="pmh"><b>${mName(m)}</b><span>${list.length} iş · ${tl(tot)}</span></div>` : ""}
+     <table><thead><tr><th>#</th><th>Tarih</th><th>Yapılan iş</th><th>Yer</th><th style="text-align:right">Tutar</th><th>Durum</th></tr></thead><tbody>
+     ${list.map((e, i) => { const d = parse(e.date); return `<tr><td>${i + 1}</td><td>${d.getDate()} ${AYLAR[d.getMonth()]} ${d.getFullYear()}<br><small>${GUN_UZUN[d.getDay()]}${e.time ? " · " + e.time : ""}</small></td><td>${esc(e.title)}${e.note ? `<br><small>${esc(e.note)}</small>` : ""}${(e.links || []).map(u => `<br><a class="plk" href="${esc(u)}">${esc(linkLabel(u))} ↗ <span>${esc(u.replace(/^https?:\/\//, "").slice(0, 48))}${u.length > 56 ? "…" : ""}</span></a>`).join("")}</td><td>${esc(e.place || "")}</td><td style="text-align:right;white-space:nowrap">${e.price ? tl(e.price) : "—"}</td><td>${dur(e)}</td></tr>`; }).join("")}
+     </tbody></table>
+     ${months.length > 1 ? `<div class="psub"><span>${mName(m)} toplamı</span><b>${tl(tot)}</b><span>Ödenen ${tl(paid)}</span><span>Kalan ${tl(tot - paid)}</span></div>` : ""}</div>`;
+  }).join("");
+  const period = months.length === 1 ? mName(months[0]) : months.length === 2 ? `${mName(months[0])} – ${mName(months[1])}` : months.map(m => AYLAR[+m.slice(5) - 1]).join(", ") + " " + months.at(-1).slice(0, 4);
   const el = document.createElement("div"); el.className = "pdfdoc";
-  el.innerHTML = `<div class="ph"><div><div class="pb">${esc(brand)}</div><div class="pm">Aylık iş dökümü</div></div><div style="text-align:right"><div class="pc">${esc(n)}</div><div class="pm">${AYLAR[mo - 1]} ${y}</div></div></div>
-   <table><thead><tr><th>#</th><th>Tarih</th><th>Yapılan iş</th><th>Yer</th><th style="text-align:right">Tutar</th><th>Durum</th></tr></thead><tbody>
-   ${list.map((e, i) => { const d = parse(e.date); return `<tr><td>${i + 1}</td><td>${d.getDate()} ${AYLAR[d.getMonth()]} ${y}<br><small>${GUN_UZUN[d.getDay()]}${e.time ? " · " + e.time : ""}</small></td><td>${esc(e.title)}${e.note ? `<br><small>${esc(e.note)}</small>` : ""}${(e.links || []).map(u => `<br><a class="plk" href="${esc(u)}">${esc(linkLabel(u))} ↗ <span>${esc(u.replace(/^https?:\/\//, "").slice(0, 48))}${u.length > 56 ? "…" : ""}</span></a>`).join("")}</td><td>${esc(e.place || "")}</td><td style="text-align:right;white-space:nowrap">${e.price ? tl(e.price) : "—"}</td><td>${dur(e)}</td></tr>`; }).join("")}
-   </tbody></table>
-   <div class="pt"><div><span>Toplam iş</span><b>${list.length}</b></div><div><span>Toplam tutar</span><b>${tl(tot)}</b></div><div><span>Ödenen</span><b>${tl(paid)}</b></div><div class="pk"><span>Kalan</span><b>${tl(tot - paid)}</b></div></div>
+  el.innerHTML = `<div class="ph"><div><div class="pb">${esc(brand)}</div><div class="pm">${months.length > 1 ? "İş dökümü" : "Aylık iş dökümü"}</div></div><div style="text-align:right"><div class="pc">${esc(n)}</div><div class="pm">${esc(period)}</div></div></div>
+   ${sections}
+   <div class="pt"><div><span>${months.length > 1 ? "Genel toplam iş" : "Toplam iş"}</span><b>${gN}</b></div><div><span>Toplam tutar</span><b>${tl(gTot)}</b></div><div><span>Ödenen</span><b>${tl(gPaid)}</b></div><div class="pk"><span>Kalan</span><b>${tl(gTot - gPaid)}</b></div></div>
    <div class="pf">Oluşturulma: ${new Date().toLocaleDateString("tr-TR")}</div>`;
   const wrap = document.createElement("div"); wrap.className = "pdfwrap"; wrap.appendChild(el); document.body.appendChild(wrap);
   try {
     if (!window.html2pdf) await loadScript("https://cdnjs.cloudflare.com/ajax/libs/html2pdf.js/0.10.1/html2pdf.bundle.min.js");
-    const fname = `${n} - ${AYLAR[mo - 1]} ${y}.pdf`.replace(/[\\/:*?"<>|]/g, "");
-    const blob = await html2pdf().set({ margin: [12, 12, 14, 12], image: { type: "jpeg", quality: 0.96 }, html2canvas: { scale: 2, backgroundColor: "#ffffff" }, jsPDF: { unit: "mm", format: "a4" }, enableLinks: true, pagebreak: { mode: ["css", "legacy"], avoid: "tr" } }).from(el).outputPdf("blob");
+    const fname = `${n} - ${period}.pdf`.replace(/[\\/:*?"<>|]/g, "");
+    const blob = await html2pdf().set({ margin: [12, 12, 14, 12], image: { type: "jpeg", quality: 0.96 }, html2canvas: { scale: 2, backgroundColor: "#ffffff" }, jsPDF: { unit: "mm", format: "a4" }, enableLinks: true, pagebreak: { mode: ["css", "legacy"], avoid: ["tr", ".pmh", ".psub"] } }).from(el).outputPdf("blob");
     saveFile(fname, blob);
   } catch (err) { alert("PDF oluşturulamadı. İnternet bağlantını kontrol et."); }
   wrap.remove();

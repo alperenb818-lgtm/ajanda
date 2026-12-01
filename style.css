@@ -191,3 +191,12 @@ main{flex:1;overflow:auto;padding:20px 24px 40px}
 .lk:hover{filter:brightness(1.2)}
 .lkadd{font-size:12px;width:auto;padding:0 6px;opacity:.5}.job:hover .lkadd{opacity:1}
 .pdfdoc .plk{color:#1a5fd0;text-decoration:none;font-size:11px}.pdfdoc .plk span{color:#888}
+.pickbar{display:flex;align-items:center;gap:8px;padding:10px 0 4px;flex-wrap:wrap}
+.pickbar .sub{margin-right:auto}
+.mgh .chk{cursor:pointer}
+.mg.picked .mgh b{color:var(--grn)}
+.pdfdoc .psec{margin-bottom:14px}
+.pdfdoc .pmh{display:flex;justify-content:space-between;align-items:baseline;background:#f2f2f2;border-radius:6px;padding:7px 10px;margin:14px 0 4px}
+.pdfdoc .pmh b{font-size:14px}.pdfdoc .pmh span{color:#666;font-size:11px}
+.pdfdoc .psub{display:flex;gap:14px;justify-content:flex-end;align-items:baseline;padding:6px 6px 0;font-size:11px;color:#666}
+.pdfdoc .psub b{color:#111;font-size:12.5px}
