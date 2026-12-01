@@ -31,7 +31,13 @@ async function pull() {
     setSync("Eşitleniyor…");
     const g = await gh("/gists/" + await findGist()), f = g.files["ajanda-data.json"];
     const remote = JSON.parse(f.truncated ? await (await fetch(f.raw_url)).text() : f.content);
-    if ((remote.updated || 0) > (db.updated || 0)) { db = Object.assign({ events: [], debts: [], expenses: [] }, remote); localStorage.setItem(KEY, JSON.stringify(db)); render(); }
+    const size = d => (d.events || []).length + (d.debts || []).length + (d.expenses || []).length + (d.clients || []).length + (d.pages || []).length;
+    const remoteEmpty = size(remote) === 0, localEmpty = size(db) === 0;
+    if (remoteEmpty && !localEmpty) await push(); // boş bulut kaydı dolu veriyi asla silmesin
+    else if (!remoteEmpty && ((remote.updated || 0) > (db.updated || 0) || localEmpty)) {
+      if (!localEmpty) { const bk = JSON.parse(localStorage.getItem("ajanda-yedekler") || "[]"); bk.unshift({ date: today(), label: "eşitleme öncesi", data: db }); localStorage.setItem("ajanda-yedekler", JSON.stringify(bk.slice(0, 35))); }
+      db = Object.assign({ events: [], debts: [], expenses: [] }, remote); localStorage.setItem(KEY, JSON.stringify(db)); render();
+    }
     else if ((db.updated || 0) > (remote.updated || 0)) await push();
     setSync("Eşitlendi · " + new Date().toLocaleTimeString("tr-TR", { hour: "2-digit", minute: "2-digit" }));
   } catch (e) { setSync(e.message === "401" ? "Anahtar geçersiz" : "Çevrimdışı, sonra eşitlenecek"); }
@@ -254,7 +260,7 @@ function vAyar() {
   <a href="https://github.com/settings/tokens/new?scopes=gist&description=AJANDA" target="_blank" style="color:var(--blue);font-size:13px;display:inline-block;margin-top:8px">Anahtar oluştur →</a>`}</div>
   <div class="stat" style="margin-bottom:10px"><b style="font-weight:600">Otomatik günlük yedek</b>
   <div class="l" style="margin:4px 0 10px">Her gün uygulamayı ilk açtığında kendiliğinden yedek alınır. Son 30 gün saklanır${sync.token ? ", eşitleme açık olduğu için GitHub'da da tutulur" : " (bu cihazda)"}.</div>
-  ${backups().slice(0, 30).map(b => { const d = parse(b.date); return `<div class="job"><div class="bd">${d.getDate()} ${AYLAR[d.getMonth()]} ${d.getFullYear()}<div class="sub">${b.n} kayıt</div></div><button class="btn2" onclick="restoreBackup('${b.date}')">Geri yükle</button></div>`; }).join("") || `<div class="sub">İlk yedek bugün alınacak.</div>`}</div>
+  ${backups().slice(0, 35).map((b, i) => { const d = parse(b.date); return `<div class="job"><div class="bd">${d.getDate()} ${AYLAR[d.getMonth()]} ${d.getFullYear()}${b.label ? " · " + b.label : ""}<div class="sub">${b.n} kayıt</div></div><button class="btn2" onclick="restoreBackup(${i})">Geri yükle</button></div>`; }).join("") || `<div class="sub">İlk yedek bugün alınacak.</div>`}</div>
   <div class="stat" style="margin-bottom:10px"><b style="font-weight:600">Elle yedek</b><div class="l" style="margin:4px 0 10px">Dosya olarak indirip saklamak ya da başka cihaza taşımak için.</div>
   <div class="row-c"><button class="btn" onclick="exportData()">Yedeği indir</button><label class="btn2" style="cursor:pointer">Yedekten yükle<input type="file" accept=".json" style="display:none" onchange="importData(this)"></label></div></div>
   <div class="stat"><b style="font-weight:600">Uygulama olarak kur</b><div class="l" style="margin-top:4px">iPhone: Safari → Paylaş → Ana Ekrana Ekle.<br>Mac: Safari → Dosya → Dock'a Ekle.</div></div>`;
@@ -363,7 +369,7 @@ function importData(inp) {
 
 // ---------- GÜNCELLEME UYARISI ----------
 // Her yayında hem APP_VER hem version.json aynı sayıya yükseltilir.
-const APP_VER = "17";
+const APP_VER = "18";
 async function checkUpdate() {
   try {
     const { v } = await (await fetch("version.json?t=" + Date.now(), { cache: "no-store" })).json();
@@ -388,10 +394,10 @@ document.addEventListener("visibilitychange", () => { if (!document.hidden) chec
 // ---------- OTOMATİK GÜNLÜK YEDEK ----------
 // Bu cihazda son 30 günün kopyası tutulur; eşitleme açıksa gist'e de "yedek-GGGG-AA-GG.json" olarak yazılır.
 const BK = "ajanda-yedekler";
-const backups = () => JSON.parse(localStorage.getItem(BK) || "[]").map(b => ({ date: b.date, n: (b.data.events || []).length + (b.data.debts || []).length + (b.data.expenses || []).length, data: b.data }));
+const backups = () => JSON.parse(localStorage.getItem(BK) || "[]").map(b => ({ date: b.date, label: b.label, n: (b.data.events || []).length + (b.data.debts || []).length + (b.data.expenses || []).length, data: b.data }));
 async function dailyBackup() {
   const list = JSON.parse(localStorage.getItem(BK) || "[]"), d = today();
-  if (list[0]?.date === d) return;
+  if (list.some(b => b.date === d && !b.label)) return;
   const isEmpty = !db.events.length && !db.debts.length && !db.expenses.length && !(db.clients || []).length;
   if (isEmpty) return;
   list.unshift({ date: d, data: JSON.parse(JSON.stringify(db)) });
@@ -403,9 +409,9 @@ async function dailyBackup() {
     await gh("/gists/" + await findGist(), { method: "PATCH", body: JSON.stringify({ files }) });
   } catch {}
 }
-function restoreBackup(date) {
-  const b = backups().find(x => x.date === date);
-  if (!b || !confirm(`${date} tarihli yedek geri yüklensin mi? Şu anki veriler bu yedekle değişir.`)) return;
+function restoreBackup(i) {
+  const b = backups()[i];
+  if (!b || !confirm(`${b.date}${b.label ? " (" + b.label + ")" : ""} tarihli yedek geri yüklensin mi? Şu anki veriler bu yedekle değişir.`)) return;
   db = Object.assign({ events: [], debts: [], expenses: [] }, JSON.parse(JSON.stringify(b.data))); save();
 }
 setTimeout(dailyBackup, 3000);
