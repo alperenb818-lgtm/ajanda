@@ -170,13 +170,22 @@ function vBorc() {
   return `<div class="top"><h1>Borçlarım</h1><button class="btn" onclick="editDebt()">+ Borç ekle</button></div>${tabs}
   <div class="stat" style="margin-bottom:16px"><div class="l">Toplam kalan borç</div><div class="v" style="color:var(--red);font-size:30px">${tl(total - paid)}</div>
   <div class="prog"><div style="width:${pct}%"></div></div><div class="l">%${pct} ödendi · ${tl(paid)} / ${tl(total)}</div></div>
-  ${db.debts.length ? db.debts.map(d => {
-    const t = d.inst.reduce((s, i) => s + +i.amount, 0), p = d.inst.filter(i => i.paid).reduce((s, i) => s + +i.amount, 0), pc = t ? Math.round(p / t * 100) : 0;
-    return `<div class="stat" style="margin-bottom:10px"><div class="row-c" style="justify-content:space-between"><div><b style="font-weight:600;font-size:15px">${esc(d.name)}</b><div class="l">Kalan ${tl(t - p)} · ${d.inst.filter(i => i.paid).length}/${d.inst.length} taksit</div></div>
-      <button class="ib" onclick="editDebt('${d.id}')">✎</button></div><div class="prog"><div style="width:${pc}%"></div></div>
-      ${d.inst.map(i => { const dt = parse(i.date); return `<div class="item" style="margin:6px 0 0" onclick="toggleInst('${d.id}','${i.id}')"><span class="chk ${i.paid ? "on" : ""}">${i.paid ? "✓" : ""}</span>
-        <div class="bd" style="${i.paid ? "opacity:.5;text-decoration:line-through" : ""}">${dt.getDate()} ${AYLAR[dt.getMonth()]} ${dt.getFullYear()}</div><span>${tl(i.amount)}</span></div>`; }).join("")}</div>`;
-  }).join("") : `<div class="empty">Henüz borç yok. Eklediğin taksitler takvimde de görünür.</div>`}`;
+  ${db.debts.length ? debtTable() : `<div class="empty">Henüz borç yok. Eklediğin taksitler takvimde de görünür.</div>`}`;
+}
+
+// Notion tarzı tablo: satır = borç, sütun = ay
+function debtTable() {
+  const months = [...new Set(db.debts.flatMap(d => d.inst.map(i => i.date.slice(0, 7))))].sort();
+  const cur = today().slice(0, 7);
+  const head = months.map(m => { const [y, mo] = m.split("-").map(Number); return `<th class="${m === cur ? "cur" : ""}">${AYLAR[mo - 1].slice(0, 3)}${y !== new Date().getFullYear() ? " " + String(y).slice(2) : ""}</th>`; }).join("");
+  const rows = db.debts.map(d => {
+    const left = d.inst.filter(i => !i.paid).reduce((s, i) => s + +i.amount, 0);
+    const day = parse(d.inst[0].date).getDate(), amt = d.inst[0].amount;
+    const cells = months.map(m => { const i = d.inst.find(x => x.date.startsWith(m));
+      return `<td class="${m === cur ? "cur" : ""}">${i ? `<span class="chk ${i.paid ? "on" : ""}" onclick="toggleInst('${d.id}','${i.id}')">${i.paid ? "✓" : ""}</span>` : ""}</td>`; }).join("");
+    return `<tr><td class="nm" onclick="editDebt('${d.id}')"><b>${esc(d.name)}</b><span>Her ayın ${day}'i · ${tl(amt)}</span></td>${cells}<td class="tot">${left ? tl(left) : '<span style="color:var(--grn)">Bitti</span>'}</td></tr>`;
+  }).join("");
+  return `<div class="tbl"><table><thead><tr><th class="nm">Borç</th>${head}<th class="tot">Kalan</th></tr></thead><tbody>${rows}</tbody></table></div>`;
 }
 
 function vGider(tabs) {
