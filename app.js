@@ -62,11 +62,11 @@ const $ = s => document.querySelector(s);
 // Takvimde gösterilecek her şey: çekimler + borç taksitleri + giderler
 function itemsOn(date) {
   const out = db.events.filter(e => e.date === date).map(e => ({ t: "ev", o: e, kind: e.kind, time: e.time || "", label: e.title, sub: [e.client, e.place].filter(Boolean).join(" · ") }));
-  db.debts.forEach(d => d.inst.forEach(i => { if (i.date === date) out.push({ t: "inst", o: i, d, kind: "odeme", time: "", label: d.name + " " + tl(i.amount), sub: "Taksit", paid: i.paid }); }));
+  if (db.settings?.showInst) db.debts.forEach(d => d.inst.forEach(i => { if (i.date === date) out.push({ t: "inst", o: i, d, kind: "odeme", time: "", label: d.name + " " + tl(i.amount), sub: "Taksit", paid: i.paid }); }));
   db.expenses.forEach(x => { if (x.date === date) out.push({ t: "exp", o: x, kind: "odeme", time: "", label: x.name + " " + tl(x.amount), sub: "Gider", paid: x.paid }); });
   return out.sort((a, b) => (a.time || "99").localeCompare(b.time || "99"));
 }
-const dateSet = () => { const s = new Set(db.events.map(e => e.date)); db.debts.forEach(d => d.inst.forEach(i => s.add(i.date))); db.expenses.forEach(x => s.add(x.date)); return s; };
+const dateSet = () => { const s = new Set(db.events.map(e => e.date)); if (db.settings?.showInst) db.debts.forEach(d => d.inst.forEach(i => s.add(i.date))); db.expenses.forEach(x => s.add(x.date)); return s; };
 
 // ---------- RENDER ----------
 function render() {
@@ -252,7 +252,7 @@ function vGider(tabs) {
 }
 
 function vAyar() {
-  return `<div class="top"><h1>Ayarlar</h1></div>${appearancePanel()}<div class="stat" style="margin-bottom:10px"><b style="font-weight:600">PDF başlığı</b><div class="l" style="margin:4px 0 8px">Müşteriye gönderdiğin aylık dökümlerin üstünde görünecek ad.</div><input value="${esc(db.settings?.brand || "")}" placeholder="Alperen · Fotoğraf & Video" onchange="(db.settings ||= {}).brand = this.value.trim(); saveQuiet()"></div>
+  return `<div class="top"><h1>Ayarlar</h1></div>${appearancePanel()}<div class="stat" style="margin-bottom:10px"><label class="row-c" style="cursor:pointer;justify-content:space-between"><span><b style="font-weight:600">Kredi taksitlerini takvimde göster</b><div class="l">Kapalıyken taksitler sadece Borçlar sayfasında görünür.</div></span><input type="checkbox" style="width:auto" ${db.settings?.showInst ? "checked" : ""} onchange="(db.settings ||= {}).showInst = this.checked; save()"></label></div><div class="stat" style="margin-bottom:10px"><b style="font-weight:600">PDF başlığı</b><div class="l" style="margin:4px 0 8px">Müşteriye gönderdiğin aylık dökümlerin üstünde görünecek ad.</div><input value="${esc(db.settings?.brand || "")}" placeholder="Alperen · Fotoğraf & Video" onchange="(db.settings ||= {}).brand = this.value.trim(); saveQuiet()"></div>
   <div class="stat" style="margin-bottom:10px"><b style="font-weight:600">Telefon ↔ Mac eşitleme</b>
   ${sync.token ? `<div class="l" style="margin:4px 0 10px">Açık. Durum: <span id="syncst">${syncMsg || "—"}</span></div><div class="row-c"><button class="btn" onclick="pull()">Şimdi eşitle</button><button class="btn2 danger" onclick="disconnectSync()">Kapat</button></div>`
     : `<div class="l" style="margin:4px 0 10px">GitHub'da sadece "gist" izni olan bir anahtar (token) oluştur ve buraya yapıştır. Her cihazda bir kez yapılır.</div>
@@ -369,7 +369,7 @@ function importData(inp) {
 
 // ---------- GÜNCELLEME UYARISI ----------
 // Her yayında hem APP_VER hem version.json aynı sayıya yükseltilir.
-const APP_VER = "18";
+const APP_VER = "19";
 async function checkUpdate() {
   try {
     const { v } = await (await fetch("version.json?t=" + Date.now(), { cache: "no-store" })).json();
