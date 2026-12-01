@@ -25,30 +25,64 @@ async function findGist() {
   const g = list.find(g => g.files["ajanda-data.json"]) || await gh("/gists", { method: "POST", body: JSON.stringify({ public: false, description: "AJANDA verileri", files: { "ajanda-data.json": { content: JSON.stringify(db) } } }) });
   sync.gist = g.id; localStorage.setItem(SK, JSON.stringify(sync)); return g.id;
 }
+// Üç yönlü birleştirme: base = son eşitlenen hal. Her kayıt ayrı birleşir; bir tarafta silinen diğerinde de silinir.
+const BASEK = "ajanda-base";
+const J = x => JSON.stringify(x ?? null);
+function mergeKeyed(b, l, r, key, localWins) {
+  const toMap = a => new Map((a || []).map(x => [key(x), x])), B = toMap(b), L = toMap(l), R = toMap(r), out = [];
+  const order = [...L.keys(), ...[...R.keys()].filter(k => !L.has(k))];
+  for (const k of order) {
+    const inL = L.has(k), inR = R.has(k), inB = B.has(k);
+    if (inL && inR) { const lv = L.get(k), rv = R.get(k); if (J(lv) === J(rv)) out.push(lv); else if (inB && J(lv) === J(B.get(k))) out.push(rv); else if (inB && J(rv) === J(B.get(k))) out.push(lv); else out.push(localWins ? lv : rv); }
+    else if (inL) { if (!inB || J(L.get(k)) !== J(B.get(k))) out.push(L.get(k)); }
+    else if (inR) { if (!inB || J(R.get(k)) !== J(B.get(k))) out.push(R.get(k)); }
+  }
+  return out;
+}
+function mergeObj(b, l, r, localWins) {
+  b ||= {}; l ||= {}; r ||= {}; const out = {};
+  for (const k of new Set([...Object.keys(l), ...Object.keys(r)])) {
+    const inL = k in l, inR = k in r;
+    if (inL && inR) out[k] = J(l[k]) === J(r[k]) ? l[k] : J(l[k]) === J(b[k]) ? r[k] : J(r[k]) === J(b[k]) ? l[k] : (localWins ? l[k] : r[k]);
+    else if (inL) { if (!(k in b) || J(l[k]) !== J(b[k])) out[k] = l[k]; }
+    else if (!(k in b) || J(r[k]) !== J(b[k])) out[k] = r[k];
+  }
+  return out;
+}
+function merge3(b, l, r) {
+  b ||= {}; const lw = (l.updated || 0) >= (r.updated || 0), id = x => x.id, cn = x => norm(x.name);
+  return { events: mergeKeyed(b.events, l.events, r.events, id, lw), debts: mergeKeyed(b.debts, l.debts, r.debts, id, lw), expenses: mergeKeyed(b.expenses, l.expenses, r.expenses, id, lw),
+    pages: mergeKeyed(b.pages, l.pages, r.pages, id, lw), clients: mergeKeyed(b.clients, l.clients, r.clients, cn, lw),
+    notes: mergeObj(b.notes, l.notes, r.notes, lw), settings: mergeObj(b.settings, l.settings, r.settings, lw), updated: Math.max(l.updated || 0, r.updated || 0) };
+}
+const strip = d => { const { updated, ...rest } = d; return J(rest); };
+let syncing = false, again = false;
 async function pull() {
   if (!sync.token) return;
+  if (syncing) { again = true; return; }
+  syncing = true;
   try {
     setSync("Eşitleniyor…");
-    const g = await gh("/gists/" + await findGist()), f = g.files["ajanda-data.json"];
-    const remote = JSON.parse(f.truncated ? await (await fetch(f.raw_url)).text() : f.content);
-    const size = d => (d.events || []).length + (d.debts || []).length + (d.expenses || []).length + (d.clients || []).length + (d.pages || []).length;
-    const remoteEmpty = size(remote) === 0, localEmpty = size(db) === 0;
-    if (remoteEmpty && !localEmpty) await push(); // boş bulut kaydı dolu veriyi asla silmesin
-    else if (!remoteEmpty && ((remote.updated || 0) > (db.updated || 0) || localEmpty)) {
-      if (!localEmpty) { const bk = JSON.parse(localStorage.getItem("ajanda-yedekler") || "[]"); bk.unshift({ date: today(), label: "eşitleme öncesi", data: db }); localStorage.setItem("ajanda-yedekler", JSON.stringify(bk.slice(0, 35))); }
-      db = Object.assign({ events: [], debts: [], expenses: [] }, remote); localStorage.setItem(KEY, JSON.stringify(db)); render();
+    const gid = await findGist(), g = await gh("/gists/" + gid), f = g.files["ajanda-data.json"];
+    const remote = Object.assign({ events: [], debts: [], expenses: [] }, JSON.parse(f.truncated ? await (await fetch(f.raw_url)).text() : f.content));
+    const base = JSON.parse(localStorage.getItem(BASEK) || "null");
+    const merged = merge3(base, db, remote);
+    if (strip(merged) !== strip(db)) {
+      const bk = JSON.parse(localStorage.getItem("ajanda-yedekler") || "[]"); bk.unshift({ date: today(), label: "eşitleme öncesi", data: db }); localStorage.setItem("ajanda-yedekler", JSON.stringify(bk.slice(0, 35)));
+      db = Object.assign(db, merged); localStorage.setItem(KEY, JSON.stringify(db));
+      const a = document.activeElement; if (!(a && (a.isContentEditable || /INPUT|TEXTAREA|SELECT/.test(a.tagName)))) render();
     }
-    else if ((db.updated || 0) > (remote.updated || 0)) await push();
+    if (strip(merged) !== strip(remote)) await gh("/gists/" + gid, { method: "PATCH", body: JSON.stringify({ files: { "ajanda-data.json": { content: JSON.stringify(db) } } }) });
+    localStorage.setItem(BASEK, JSON.stringify(db));
     setSync("Eşitlendi · " + new Date().toLocaleTimeString("tr-TR", { hour: "2-digit", minute: "2-digit" }));
   } catch (e) { setSync(e.message === "401" ? "Anahtar geçersiz" : "Çevrimdışı, sonra eşitlenecek"); }
+  syncing = false; if (again) { again = false; pull(); }
 }
-async function push() {
-  if (!sync.token) return;
-  try { await gh("/gists/" + await findGist(), { method: "PATCH", body: JSON.stringify({ files: { "ajanda-data.json": { content: JSON.stringify(db) } } }) }); setSync("Eşitlendi · " + new Date().toLocaleTimeString("tr-TR", { hour: "2-digit", minute: "2-digit" })); }
-  catch { setSync("Çevrimdışı, sonra eşitlenecek"); }
-}
-function schedulePush() { clearTimeout(pushT); pushT = setTimeout(push, 1200); }
-function connectSync() { const t = $("#tok").value.trim(); if (!t) return; sync = { token: t }; localStorage.setItem(SK, JSON.stringify(sync)); render(); pull(); }
+const push = pull;
+function schedulePush() { clearTimeout(pushT); pushT = setTimeout(pull, 1500); }
+setInterval(() => { if (!document.hidden) pull(); }, 10000);
+addEventListener("focus", () => pull());
+function connectSync() { const t = $("#tok").value.trim(); if (!t) return; localStorage.removeItem(BASEK); sync = { token: t }; localStorage.setItem(SK, JSON.stringify(sync)); render(); pull(); }
 function disconnectSync() { if (confirm("Eşitleme bu cihazda kapatılsın mı? Veriler silinmez.")) { sync = {}; localStorage.removeItem(SK); render(); } }
 document.addEventListener("visibilitychange", () => { if (!document.hidden) pull(); });
 const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
@@ -369,7 +403,7 @@ function importData(inp) {
 
 // ---------- GÜNCELLEME UYARISI ----------
 // Her yayında hem APP_VER hem version.json aynı sayıya yükseltilir.
-const APP_VER = "19";
+const APP_VER = "20";
 async function checkUpdate() {
   try {
     const { v } = await (await fetch("version.json?t=" + Date.now(), { cache: "no-store" })).json();
