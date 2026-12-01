@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="tr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#0E0F12">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="AJANDA">
+<link rel="manifest" href="manifest.json">
+<link rel="apple-touch-icon" href="icon.png">
+<link rel="icon" href="icon.svg">
+<link rel="stylesheet" href="style.css">
+<title>AJANDA</title>
+</head>
+<body>
+<div id="app">
+  <nav id="nav">
+    <div class="brand">AJANDA</div>
+    <button data-view="takvim" class="on"><span>📅</span><b>Takvim</b></button>
+    <button data-view="musteri"><span>👥</span><b>Müşteriler</b></button>
+    <button data-view="borc"><span>💳</span><b>Borçlar</b></button>
+    <button data-view="ayar"><span>⚙️</span><b>Ayarlar</b></button>
+  </nav>
+  <main id="main"></main>
+</div>
+<div id="modal" class="hidden"><div class="sheet" id="sheet"></div></div>
+<script src="app.js"></script>
+</body>
+</html>
