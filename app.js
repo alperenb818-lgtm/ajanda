@@ -147,18 +147,61 @@ function vMusteri() {
   const bekleyen = jobs.reduce((s, e) => s + remaining(e), 0);
   const buAy = jobs.filter(e => e.date.startsWith(ay)).reduce((s, e) => s + collected(e), 0);
   const toplam = jobs.reduce((s, e) => s + collected(e), 0);
-  const F = { hepsi: () => true, no: e => e.pay !== "ok", ok: e => e.pay === "ok" };
-  const list = jobs.filter(F[st.musteriF]);
-  return `<div class="top"><h1>Müşteriler</h1><button class="btn" onclick="editEvent(null,today())">+ Yeni iş</button></div>
+  const F = { hepsi: () => true, no: n => clientJobs(n).some(e => remaining(e) > 0), ok: n => !clientJobs(n).some(e => remaining(e) > 0) };
+  const names = clientNames().filter(F[st.musteriF]);
+  return `<div class="top"><h1>Müşteriler</h1><button class="btn" onclick="editClient()">+ Müşteri ekle</button></div>
   <div class="stats"><div class="stat"><div class="l">Bekleyen tahsilat</div><div class="v" style="color:var(--amb)">${tl(bekleyen)}</div></div>
   <div class="stat"><div class="l">Bu ay tahsil edilen</div><div class="v" style="color:var(--grn)">${tl(buAy)}</div></div>
   <div class="stat"><div class="l">Toplam tahsil edilen</div><div class="v">${tl(toplam)}</div></div></div>
-  <div class="filters">${[["hepsi", "Hepsi"], ["no", "Ödenmeyenler"], ["ok", "Ödenenler"]].map(([k, l]) => `<button class="chip ${st.musteriF === k ? "on" : ""}" onclick="st.musteriF='${k}';render()">${l}</button>`).join("")}</div>
-  ${list.length ? list.map(e => { const d = parse(e.date); return `<div class="item" onclick="editEvent('${e.id}')">
-    <div class="bd"><div><b style="font-weight:600">${esc(e.client || "İsimsiz müşteri")}</b> · ${esc(e.title)}</div>
-    <div class="sub">${d.getDate()} ${AYLAR[d.getMonth()]} ${d.getFullYear()} · ${tl(e.price)}${remaining(e) && e.pay ? " · kalan " + tl(remaining(e)) : ""}</div></div>
-    <button onclick="event.stopPropagation();cyclePay('${e.id}')">${payPill(e)}</button></div>`; }).join("")
-    : `<div class="empty">Ücret girilmiş bir çekim ekleyince burada listelenir.</div>`}`;
+  <div class="filters">${[["hepsi", "Hepsi"], ["no", "Borcu olanlar"], ["ok", "Ödemesi tamam"]].map(([k, l]) => `<button class="chip ${st.musteriF === k ? "on" : ""}" onclick="st.musteriF='${k}';render()">${l}</button>`).join("")}</div>
+  ${names.length ? names.map(clientPanel).join("") : `<div class="empty">Abdullah, Bayramlar Koleji gibi müşterilerini ekle. Her birine tıklayıp yaptığın işleri içine eklersin.</div>`}`;
+}
+
+// ---------- MÜŞTERİ PANELLERİ ----------
+const norm = s => (s || "").trim().toLocaleLowerCase("tr");
+function clientNames() {
+  const m = new Map();
+  (db.clients || []).forEach(c => m.set(norm(c.name), c.name));
+  db.events.forEach(e => { if (e.client && !m.has(norm(e.client))) m.set(norm(e.client), e.client.trim()); });
+  return [...m.values()].sort((a, b) => a.localeCompare(b, "tr"));
+}
+const clientJobs = n => db.events.filter(e => norm(e.client) === norm(n)).sort((a, b) => b.date.localeCompare(a.date));
+st.open = st.open || {};
+function clientPanel(n) {
+  const jobs = clientJobs(n), open = st.open[norm(n)], q = esc(n).replace(/'/g, "\\'");
+  const tot = jobs.reduce((s, e) => s + (+e.price || 0), 0), left = jobs.reduce((s, e) => s + remaining(e), 0);
+  const ini = n.split(/\s+/).map(w => w[0]).slice(0, 2).join("").toLocaleUpperCase("tr");
+  return `<div class="cp ${open ? "open" : ""}">
+   <div class="cph" onclick="toggleClient('${q}')"><span class="av">${esc(ini)}</span>
+    <div class="bd"><b>${esc(n)}</b><div class="sub">${jobs.length} iş · toplam ${tl(tot)}</div></div>
+    ${left > 0 ? `<span class="pill p-no">Kalan ${tl(left)}</span>` : jobs.length ? `<span class="pill p-ok">Tamam</span>` : ""}<span class="cv">›</span></div>
+   ${open ? `<div class="cpb">
+    ${jobs.length ? jobs.map(e => { const d = parse(e.date); return `<div class="job" onclick="editEvent('${e.id}')">
+      <div class="bd"><div>${esc(e.title)}</div><div class="sub">${d.getDate()} ${AYLAR[d.getMonth()]} ${d.getFullYear()}${e.price ? " · " + tl(e.price) : ""}${e.pay === "kapora" ? " · kalan " + tl(remaining(e)) : ""}</div></div>
+      ${e.price ? `<button onclick="event.stopPropagation();cyclePay('${e.id}')">${payPill(e)}</button>` : ""}</div>`; }).join("") : `<div class="sub" style="padding:8px 2px">Henüz iş yok.</div>`}
+    <div class="row-c" style="margin-top:8px"><button class="btn2" onclick="newJobFor('${q}')">+ İş ekle</button><button class="btn2" onclick="editClient('${q}')">Düzenle</button></div>
+   </div>` : ""}</div>`;
+}
+function toggleClient(n) { st.open[norm(n)] = !st.open[norm(n)]; render(); }
+function newJobFor(n) { editEvent(null, today()); $("#e_client").value = n; $("#e_title").focus(); }
+function editClient(n) {
+  openModal(`<h2>${n ? "Müşteriyi düzenle" : "Yeni müşteri"}</h2>
+  <div class="f"><label>Müşteri adı</label><input id="c_name" value="${esc(n)}" placeholder="Bayramlar Koleji"></div>
+  <div class="acts"><div>${n ? `<button class="btn2 danger" onclick="delClient('${esc(n).replace(/'/g, "\\'")}')">Sil</button>` : ""}</div><div class="row-c"><button class="btn2" onclick="closeModal()">Vazgeç</button><button class="btn" onclick="saveClient('${n ? esc(n).replace(/'/g, "\\'") : ""}')">Kaydet</button></div></div>`);
+}
+function saveClient(old) {
+  const name = fv("c_name"); if (!name) return alert("Bir isim gir.");
+  db.clients = (db.clients || []).filter(c => norm(c.name) !== norm(old) && norm(c.name) !== norm(name));
+  db.clients.push({ name });
+  if (old) db.events.forEach(e => { if (norm(e.client) === norm(old)) e.client = name; });
+  st.open[norm(name)] = true; closeModal(); save();
+}
+function delClient(n) {
+  const c = clientJobs(n).length;
+  if (!confirm(c ? `${n} silinsin mi? ${c} işi takvimde kalır, sadece müşteri adı kaldırılır.` : `${n} silinsin mi?`)) return;
+  db.clients = (db.clients || []).filter(x => norm(x.name) !== norm(n));
+  db.events.forEach(e => { if (norm(e.client) === norm(n)) e.client = ""; });
+  closeModal(); save();
 }
 
 function vBorc() {
@@ -240,7 +283,7 @@ function editEvent(id, date) {
   <div class="f2"><div class="f"><label>Tarih</label><input type="date" id="e_date" value="${e.date}"></div><div class="f"><label>Saat</label><input type="time" id="e_time" value="${e.time || ""}"></div></div>
   <div class="f"><label>Tür</label><select id="e_kind"><option value="cekim">Çekim</option><option value="ozel">Özel etkinlik</option></select></div>
   <div class="f"><label>Yer</label><input id="e_place" value="${esc(e.place)}" placeholder="Çırağan, Beşiktaş"></div>
-  <div class="f"><label>Müşteri</label><input id="e_client" value="${esc(e.client)}" placeholder="Ayşe & Mert"></div>
+  <div class="f"><label>Müşteri</label><input id="e_client" list="clist" value="${esc(e.client)}" placeholder="Abdullah"><datalist id="clist">${clientNames().map(n => `<option value="${esc(n)}">`).join("")}</datalist></div>
   <div class="f2"><div class="f"><label>Ücret (₺)</label><input type="number" inputmode="decimal" id="e_price" value="${e.price || ""}"></div>
   <div class="f"><label>Ödeme</label><select id="e_pay" onchange="$('#kapf').style.display=this.value==='kapora'?'':'none'"><option value="">Ödenmedi</option><option value="kapora">Kapora alındı</option><option value="ok">Ödendi</option></select></div></div>
   <div class="f" id="kapf" style="display:${e.pay === "kapora" ? "" : "none"}"><label>Kapora (₺)</label><input type="number" inputmode="decimal" id="e_kap" value="${e.kapora || ""}"></div>

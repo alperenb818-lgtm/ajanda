@@ -112,3 +112,16 @@ main{flex:1;overflow:auto;padding:20px 24px 40px}
 .tbl .tot{text-align:right;padding-right:12px;white-space:nowrap;font-weight:500}
 .tbl .cur{background:#1A1D24}
 .tbl .chk{cursor:pointer;width:20px;height:20px}
+/* müşteri panelleri */
+.cp{background:var(--s1);border:1px solid var(--ln);border-radius:12px;margin-bottom:8px;overflow:hidden}
+.cph{display:flex;align-items:center;gap:12px;padding:12px 14px;cursor:pointer}
+.cph:hover{background:#1A1C22}
+.cph b{font-weight:600}
+.av{width:36px;height:36px;border-radius:50%;background:var(--s2);display:inline-flex;align-items:center;justify-content:center;font-size:13px;font-weight:600;flex-shrink:0}
+.cv{color:var(--mu);font-size:20px;transition:transform .2s}
+.cp.open .cv{transform:rotate(90deg)}
+.cpb{padding:4px 14px 14px 62px;border-top:1px solid var(--ln)}
+.job{display:flex;align-items:center;gap:10px;padding:9px 0;border-bottom:1px solid var(--ln);cursor:pointer}
+.job:last-of-type{border-bottom:0}
+@media (max-width:760px){.cpb{padding-left:14px}}
+.cph .bd,.job .bd{flex:1;min-width:0}.cph .sub,.job .sub{color:var(--mu);font-size:12.5px}
