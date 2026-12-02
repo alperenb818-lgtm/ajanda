@@ -424,7 +424,7 @@ function importData(inp) {
 
 // ---------- GÜNCELLEME UYARISI ----------
 // Her yayında hem APP_VER hem version.json aynı sayıya yükseltilir.
-const APP_VER = "27";
+const APP_VER = "28";
 async function checkUpdate() {
   try {
     const { v } = await (await fetch("version.json?t=" + Date.now(), { cache: "no-store" })).json();
@@ -855,24 +855,35 @@ function vHesap() {
     <div class="f" style="margin-top:10px"><label>Ana şifre</label><input type="password" id="vp1" autocomplete="current-password" onkeydown="if(event.key==='Enter')vaultUnlock()"></div>
     <div id="verr" class="danger" style="font-size:13px;min-height:18px"></div><button class="btn" onclick="vaultUnlock()">Kilidi aç</button></div>`; }
   vaultTouch();
-  const q = (st.vq || "").toLocaleLowerCase("tr"), list = vaultData.filter(a => !q || [a.biz, a.platform, a.user, a.email].join(" ").toLocaleLowerCase("tr").includes(q));
-  const groups = {}; list.forEach(a => (groups[a.biz || "Diğer"] ||= []).push(a));
+  const accs = vaultData.filter(x => !x.kind), q = (st.vq || "").toLocaleLowerCase("tr");
+  const bizNames = [...new Set([...vaultData.filter(x => x.kind === "biz").map(x => x.biz), ...accs.map(a => a.biz || "Diğer")])].sort((a, b) => a.localeCompare(b, "tr"))
+    .filter(n => !q || n.toLocaleLowerCase("tr").includes(q) || accs.some(a => a.biz === n && [a.platform, a.user, a.email].join(" ").toLocaleLowerCase("tr").includes(q)));
+  st.vopen ||= {};
   const row = (a, f, label, secret) => a[f] ? `<div class="vr"><span class="l">${label}</span><span class="vv">${secret && !showPw[a.id + f] ? "••••••••" : esc(a[f])}</span>
     ${secret ? `<button class="ib" title="Göster" onclick="showPw['${a.id + f}']=!showPw['${a.id + f}'];render()">${showPw[a.id + f] ? "🙈" : "👁"}</button>` : ""}<button class="ib" title="Kopyala" onclick="copyVal('${a.id}','${f}')">⧉</button></div>` : "";
-  return `<div class="top"><h1>🔐 Hesaplar</h1><div class="row-c"><button class="btn2" onclick="vaultLock()">🔒 Kilitle</button><button class="btn" onclick="editAcc()">+ Hesap ekle</button></div></div>
-  <input placeholder="Ara: işletme, platform, kullanıcı adı…" value="${esc(st.vq || "")}" oninput="st.vq=this.value;clearTimeout(window.__vq);window.__vq=setTimeout(()=>{render();const i=document.querySelector('main input');i.focus();i.setSelectionRange(i.value.length,i.value.length)},250)" style="margin-bottom:14px">
-  ${Object.keys(groups).sort((a, b) => a.localeCompare(b, "tr")).map(g => `<div class="sub" style="margin:14px 0 6px;font-weight:600;color:var(--tx);font-size:14px">${esc(g)}</div>
-   <div class="vgrid">${groups[g].map(a => `<div class="vc" data-ref="acc:${a.id}"><div class="row-c" style="justify-content:space-between"><b>${esc(a.platform || "Hesap")}</b><button class="ib" onclick="editAcc('${a.id}')">✎</button></div>
+  const card = a => `<div class="vc" data-ref="acc:${a.id}"><div class="row-c" style="justify-content:space-between"><b>${PLAT[a.platform] || "🔗"} ${esc(a.platform || "Hesap")}</b><button class="ib" onclick="editAcc('${a.id}')">✎</button></div>
     ${row(a, "user", "Kullanıcı adı")}${row(a, "email", "E-posta")}${row(a, "pass", "Şifre", true)}${row(a, "phone", "Telefon")}
     ${a.totp ? `<div class="vr"><span class="l">2FA kodu</span><span class="vv totp" data-totp="${a.id}">······</span><span class="sub tsec"></span><button class="ib" title="Kopyala" onclick="copyVal('${a.id}','totp')">⧉</button></div>` : ""}
-    ${row(a, "backup", "Yedek kodlar", true)}${a.note ? `<div class="sub" style="margin-top:6px;white-space:pre-wrap">${esc(a.note)}</div>` : ""}</div>`).join("")}</div>`).join("")
-    || `<div class="empty">İşletmelerin sosyal medya hesaplarını buraya ekle. Hepsi şifreli saklanır.</div>`}`;
+    ${row(a, "backup", "Yedek kodlar", true)}${a.note ? `<div class="sub" style="margin-top:6px;white-space:pre-wrap">${esc(a.note)}</div>` : ""}</div>`;
+  return `<div class="top"><h1>🔐 Hesaplar</h1><div class="row-c"><button class="btn2" onclick="vaultLock()">🔒 Kilitle</button><button class="btn" onclick="addBiz()">+ İşletme ekle</button></div></div>
+  <input placeholder="Ara: işletme, platform, kullanıcı adı…" value="${esc(st.vq || "")}" oninput="st.vq=this.value;clearTimeout(window.__vq);window.__vq=setTimeout(()=>{render();const i=document.querySelector('main input');i.focus();i.setSelectionRange(i.value.length,i.value.length)},250)" style="margin-bottom:14px">
+  ${bizNames.map(n => { const list = accs.filter(a => (a.biz || "Diğer") === n), open = st.vopen[n] || q, qn = esc(n).replace(/'/g, "\\'");
+    return `<div class="cp ${open ? "open" : ""}" ><div class="cph" data-ref="vbiz:${encodeURIComponent(n)}" onclick="st.vopen['${qn}']=!st.vopen['${qn}'];render()"><span class="av">${esc(n.split(/\s+/).map(w => w[0]).slice(0, 2).join("").toLocaleUpperCase("tr"))}</span>
+      <div class="bd"><b>${esc(n)}</b><div class="sub">${list.map(a => PLAT[a.platform] || "🔗").join(" ") || "Henüz hesap yok"}</div></div><span class="cv">›</span></div>
+      ${open ? `<div class="cpb" style="padding-left:14px"><div class="vgrid" style="margin-top:10px">${list.map(card).join("")}</div>
+        <button class="btn2" style="margin-top:10px" onclick="editAcc(null,'${qn}')">+ Hesap ekle</button></div>` : ""}</div>`; }).join("")
+    || `<div class="empty">İşletme ekle, içine Instagram, TikTok, Gmail, Facebook hesaplarını gir. Hepsi şifreli saklanır.</div>`}`;
 }
-function editAcc(id) {
-  const a = id ? vaultData.find(x => x.id === id) : {}, bizs = [...new Set(vaultData.map(x => x.biz).filter(Boolean))];
+const PLAT = { Instagram: "📸", TikTok: "🎵", Gmail: "✉️", Facebook: "📘", Authenticator: "🔑", YouTube: "▶️", "X (Twitter)": "𝕏", LinkedIn: "💼", "Google İşletme": "📍", Diğer: "🔗" };
+function addBiz() {
+  askModal("Yeni işletme", [["vb_n", "İşletme adı", "", "Ak Çarşı"]], () => { const n = fv("vb_n"); if (!n) return false; if (!vaultData.some(x => x.biz === n)) vaultData.push({ id: uid(), kind: "biz", biz: n }); st.vopen[n] = true; vaultEncrypt(vaultData); });
+}
+function editAcc(id, biz) {
+  const a = id ? vaultData.find(x => x.id === id) : { biz }, bizs = [...new Set(vaultData.map(x => x.biz).filter(Boolean))];
   const f = (k, l, ph, t = "text") => `<div class="f"><label>${l}</label><input id="a_${k}" type="${t}" value="${esc(a[k] || "")}" placeholder="${ph}" autocomplete="off"></div>`;
   openModal(`<h2>${id ? "Hesabı düzenle" : "Yeni hesap"}</h2>
-   <div class="f2"><div class="f"><label>İşletme</label><input id="a_biz" list="bizl" value="${esc(a.biz || "")}" placeholder="Ak Çarşı"><datalist id="bizl">${bizs.map(b => `<option value="${esc(b)}">`).join("")}</datalist></div>${f("platform", "Platform", "Instagram")}</div>
+   <div class="f2"><div class="f"><label>İşletme</label><input id="a_biz" list="bizl" value="${esc(a.biz || "")}" placeholder="Ak Çarşı"><datalist id="bizl">${bizs.map(b => `<option value="${esc(b)}">`).join("")}</datalist></div>
+   <div class="f"><label>Platform</label><select id="a_platform">${Object.entries(PLAT).map(([k, ic]) => `<option value="${k}" ${a.platform === k ? "selected" : ""}>${ic} ${k}</option>`).join("")}</select></div></div>
    <div class="f2">${f("user", "Kullanıcı adı", "@akcarsi")}${f("email", "E-posta", "mail@ornek.com")}</div>
    <div class="f2">${f("pass", "Şifre", "", "password")}${f("phone", "Telefon", "05xx")}</div>
    ${f("totp", "2FA anahtarı (Authenticator kurulumundaki gizli anahtar)", "JBSW Y3DP EHPK 3PXP")}
@@ -892,6 +903,7 @@ const refOf = x => x.t === "ev" ? "ev:" + x.o.id : x.t === "inst" ? "inst:" + x.
 function ctxItems(ref) {
   const [t, a0, b] = ref.split(":"), a = decodeURIComponent(a0);
   const del = fn => ["🗑 Sil", () => { fn(); save(); }, "danger"];
+  if (t === "vbiz") { const n = decodeURIComponent(a0); return vaultData ? [["+ Hesap ekle", () => editAcc(null, n)], ["✎ Adını değiştir", () => askModal("İşletme adı", [["vb_n", "İşletme adı", n]], () => { const nn = fv("vb_n"); if (!nn) return false; vaultData.forEach(x => { if (x.biz === n) x.biz = nn; }); vaultEncrypt(vaultData); })], ["🗑 İşletmeyi ve hesaplarını sil", async () => { if (!confirm(n + " ve içindeki tüm hesaplar kalıcı olarak silinsin mi?")) return; vaultData = vaultData.filter(x => x.biz !== n); await vaultEncrypt(vaultData); }, "danger"]] : []; }
   if (t === "acc") return vaultData ? [["✎ Düzenle", () => editAcc(a)], ["🗑 Sil", () => delAcc(a), "danger"]] : [];
   if (t === "pln") { const p = db.plans.find(x => x.id === a); if (!p) return []; return [["✎ Adını değiştir", () => askModal("Müşteri adı", [["pl_c", "Müşteri adı", p.client]], () => { const c = fv("pl_c"); if (!c) return false; p.client = c; })], del(() => { trashPut("plan", p); db.plans = db.plans.filter(x => x.id !== a); })]; }
   if (t === "pmo") { const p = curPlan(), m = p?.months.find(x => x.id === a); if (!m) return []; return [["✎ Düzenle", () => planMonth(a)], del(() => { trashPut("pmonth", m, { plan: p.id }); p.months = p.months.filter(x => x.id !== a); })]; }
