@@ -210,3 +210,11 @@ main{flex:1;overflow:auto;padding:20px 24px 40px}
 .pit .chk{cursor:pointer}.pit .bd{flex:1;cursor:pointer}
 .pit .pn{color:var(--mu);font-size:12.5px;min-width:20px}
 .pit.done .bd{text-decoration:line-through;color:var(--mu)}.pit.done{opacity:.6}
+/* hesaplar kasası */
+.vgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(280px,1fr));gap:10px}
+.vc{background:var(--s1);border:1px solid var(--ln);border-radius:12px;padding:12px 14px}
+.vc b{font-weight:600}
+.vr{display:flex;align-items:center;gap:6px;padding:4px 0;border-bottom:1px solid var(--ln)}
+.vr .l{width:96px;flex-shrink:0;font-size:12px}.vr .vv{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:13.5px}
+.vr .ib{width:26px;height:26px;font-size:14px}
+.totp{font-family:ui-monospace,Menlo,monospace;font-size:17px!important;letter-spacing:1px;color:var(--grn)}

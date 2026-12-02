@@ -53,7 +53,7 @@ function merge3(b, l, r) {
   b ||= {}; const lw = (l.updated || 0) >= (r.updated || 0), id = x => x.id, cn = x => norm(x.name);
   return { events: mergeKeyed(b.events, l.events, r.events, id, lw), debts: mergeKeyed(b.debts, l.debts, r.debts, id, lw), expenses: mergeKeyed(b.expenses, l.expenses, r.expenses, id, lw),
     pages: mergeKeyed(b.pages, l.pages, r.pages, id, lw), plans: mergeKeyed(b.plans, l.plans, r.plans, id, lw), clients: mergeKeyed(b.clients, l.clients, r.clients, cn, lw),
-    trash: mergeKeyed(b.trash, l.trash, r.trash, x => x.id, lw), notes: mergeObj(b.notes, l.notes, r.notes, lw), settings: mergeObj(b.settings, l.settings, r.settings, lw), updated: Math.max(l.updated || 0, r.updated || 0) };
+    trash: mergeKeyed(b.trash, l.trash, r.trash, x => x.id, lw), notes: mergeObj(b.notes, l.notes, r.notes, lw), settings: mergeObj(b.settings, l.settings, r.settings, lw), vault: J(l.vault) === J(r.vault) ? l.vault : J(l.vault) === J(b.vault) ? r.vault : J(r.vault) === J(b.vault) ? l.vault : (lw ? l.vault : r.vault), updated: Math.max(l.updated || 0, r.updated || 0) };
 }
 const strip = d => { const { updated, ...rest } = d; return J(rest); };
 let syncing = false, again = false;
@@ -108,7 +108,7 @@ const dateSet = () => { const s = new Set(db.events.filter(onCal).map(e => e.dat
 function render() {
   document.querySelectorAll("#nav button").forEach(b => b.classList.toggle("on", b.dataset.view === st.view));
   const m = $("#main");
-  m.innerHTML = ({ takvim: vTakvim, musteri: vMusteri, borc: vBorc, notlar: vNotlar, icerik: vIcerik, ayar: vAyar })[st.view]();
+  m.innerHTML = ({ takvim: vTakvim, musteri: vMusteri, borc: vBorc, notlar: vNotlar, icerik: vIcerik, hesap: vHesap, ayar: vAyar })[st.view]();
   afterRender();
 }
 
@@ -424,7 +424,7 @@ function importData(inp) {
 
 // ---------- GÜNCELLEME UYARISI ----------
 // Her yayında hem APP_VER hem version.json aynı sayıya yükseltilir.
-const APP_VER = "26";
+const APP_VER = "27";
 async function checkUpdate() {
   try {
     const { v } = await (await fetch("version.json?t=" + Date.now(), { cache: "no-store" })).json();
@@ -805,11 +805,94 @@ function planItem(id) {
 }
 SORT_DONE.pitems = ids => { const m = curMonth(); m.items = ids.map(id => m.items.find(x => x.id === id)); saveQuiet(); render(); };
 
+// ---------- HESAPLAR KASASI (ana şifreyle AES-GCM şifreli; buluta sadece şifreli hali gider) ----------
+let vaultKey = null, vaultData = null, vaultTimer, showPw = {};
+const b64 = u => btoa(String.fromCharCode(...new Uint8Array(u))), ub64 = s => Uint8Array.from(atob(s), c => c.charCodeAt(0));
+async function deriveKey(pw, salt) {
+  const base = await crypto.subtle.importKey("raw", new TextEncoder().encode(pw), "PBKDF2", false, ["deriveKey"]);
+  return crypto.subtle.deriveKey({ name: "PBKDF2", salt, iterations: 310000, hash: "SHA-256" }, base, { name: "AES-GCM", length: 256 }, false, ["encrypt", "decrypt"]);
+}
+async function vaultEncrypt(data) {
+  const iv = crypto.getRandomValues(new Uint8Array(12));
+  const ct = await crypto.subtle.encrypt({ name: "AES-GCM", iv }, vaultKey, new TextEncoder().encode(JSON.stringify(data)));
+  db.vault = { v: 1, salt: db.vault.salt, iv: b64(iv), ct: b64(ct), at: Date.now() }; save();
+}
+function vaultTouch() { clearTimeout(vaultTimer); vaultTimer = setTimeout(vaultLock, 5 * 60 * 1000); }
+function vaultLock() { vaultKey = null; vaultData = null; showPw = {}; if (st.view === "hesap") render(); }
+document.addEventListener("visibilitychange", () => { if (document.hidden) vaultLock(); });
+async function vaultCreate() {
+  const a = $("#vp1").value, b = $("#vp2").value;
+  if (a.length < 8) return vErr("Ana şifre en az 8 karakter olmalı.");
+  if (a !== b) return vErr("İki şifre aynı değil.");
+  const salt = crypto.getRandomValues(new Uint8Array(16)); db.vault = { salt: b64(salt) };
+  vaultKey = await deriveKey(a, salt); vaultData = []; await vaultEncrypt(vaultData); vaultTouch();
+}
+async function vaultUnlock() {
+  try { vaultKey = await deriveKey($("#vp1").value, ub64(db.vault.salt));
+    const pt = await crypto.subtle.decrypt({ name: "AES-GCM", iv: ub64(db.vault.iv) }, vaultKey, ub64(db.vault.ct));
+    vaultData = JSON.parse(new TextDecoder().decode(pt)); vaultTouch(); render();
+  } catch { vaultKey = null; vErr("Ana şifre yanlış."); }
+}
+function vErr(m) { const e = $("#verr"); if (e) e.textContent = m; }
+// 2FA: TOTP kod üretici (RFC 6238)
+async function totp(secret) {
+  const alpha = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567", clean = secret.replace(/[\s-]/g, "").toUpperCase().replace(/=+$/, "");
+  let bits = ""; for (const c of clean) { const v = alpha.indexOf(c); if (v < 0) return "—"; bits += v.toString(2).padStart(5, "0"); }
+  const key = new Uint8Array(bits.match(/.{8}/g).map(x => parseInt(x, 2)));
+  const ctr = new ArrayBuffer(8), dv = new DataView(ctr); dv.setUint32(4, Math.floor(Date.now() / 30000));
+  const k = await crypto.subtle.importKey("raw", key, { name: "HMAC", hash: "SHA-1" }, false, ["sign"]);
+  const h = new Uint8Array(await crypto.subtle.sign("HMAC", k, ctr)), o = h[19] & 15;
+  return String((((h[o] & 127) << 24) | (h[o + 1] << 16) | (h[o + 2] << 8) | h[o + 3]) % 1e6).padStart(6, "0");
+}
+setInterval(async () => { if (!vaultData) return; for (const el of document.querySelectorAll("[data-totp]")) { const a = vaultData.find(x => x.id === el.dataset.totp); if (a) el.textContent = (await totp(a.totp)).replace(/(\d{3})/, "$1 "); } const t = document.querySelectorAll(".tsec"); t.forEach(x => x.textContent = 30 - Math.floor(Date.now() / 1000) % 30 + " sn"); }, 1000);
+function copyVal(id, f) { const a = vaultData.find(x => x.id === id); if (!a) return; const go = v => navigator.clipboard.writeText(v).then(() => toast("Kopyalandı")); f === "totp" ? totp(a.totp).then(go) : go(a[f] || ""); vaultTouch(); }
+function vHesap() {
+  if (!db.vault) return `<div class="top"><h1>🔐 Hesaplar</h1></div><div class="stat" style="max-width:460px"><b style="font-weight:600">Kasayı oluştur</b>
+    <div class="l" style="margin:6px 0 12px">Hesap bilgileri bir <b>ana şifre</b> ile şifrelenir. Ana şifre hiçbir yere kaydedilmez, buluta sadece şifreli hali gider. <b style="color:var(--red)">Ana şifreyi unutursan bu bilgiler geri getirilemez.</b></div>
+    <div class="f"><label>Ana şifre (en az 8 karakter)</label><input type="password" id="vp1" autocomplete="new-password"></div><div class="f"><label>Ana şifre tekrar</label><input type="password" id="vp2" autocomplete="new-password" onkeydown="if(event.key==='Enter')vaultCreate()"></div>
+    <div id="verr" class="danger" style="font-size:13px;min-height:18px"></div><button class="btn" onclick="vaultCreate()">Kasayı oluştur</button></div>`;
+  if (!vaultData) { setTimeout(() => $("#vp1")?.focus(), 30); return `<div class="top"><h1>🔐 Hesaplar</h1></div><div class="stat" style="max-width:400px"><b style="font-weight:600">Kasa kilitli</b>
+    <div class="f" style="margin-top:10px"><label>Ana şifre</label><input type="password" id="vp1" autocomplete="current-password" onkeydown="if(event.key==='Enter')vaultUnlock()"></div>
+    <div id="verr" class="danger" style="font-size:13px;min-height:18px"></div><button class="btn" onclick="vaultUnlock()">Kilidi aç</button></div>`; }
+  vaultTouch();
+  const q = (st.vq || "").toLocaleLowerCase("tr"), list = vaultData.filter(a => !q || [a.biz, a.platform, a.user, a.email].join(" ").toLocaleLowerCase("tr").includes(q));
+  const groups = {}; list.forEach(a => (groups[a.biz || "Diğer"] ||= []).push(a));
+  const row = (a, f, label, secret) => a[f] ? `<div class="vr"><span class="l">${label}</span><span class="vv">${secret && !showPw[a.id + f] ? "••••••••" : esc(a[f])}</span>
+    ${secret ? `<button class="ib" title="Göster" onclick="showPw['${a.id + f}']=!showPw['${a.id + f}'];render()">${showPw[a.id + f] ? "🙈" : "👁"}</button>` : ""}<button class="ib" title="Kopyala" onclick="copyVal('${a.id}','${f}')">⧉</button></div>` : "";
+  return `<div class="top"><h1>🔐 Hesaplar</h1><div class="row-c"><button class="btn2" onclick="vaultLock()">🔒 Kilitle</button><button class="btn" onclick="editAcc()">+ Hesap ekle</button></div></div>
+  <input placeholder="Ara: işletme, platform, kullanıcı adı…" value="${esc(st.vq || "")}" oninput="st.vq=this.value;clearTimeout(window.__vq);window.__vq=setTimeout(()=>{render();const i=document.querySelector('main input');i.focus();i.setSelectionRange(i.value.length,i.value.length)},250)" style="margin-bottom:14px">
+  ${Object.keys(groups).sort((a, b) => a.localeCompare(b, "tr")).map(g => `<div class="sub" style="margin:14px 0 6px;font-weight:600;color:var(--tx);font-size:14px">${esc(g)}</div>
+   <div class="vgrid">${groups[g].map(a => `<div class="vc" data-ref="acc:${a.id}"><div class="row-c" style="justify-content:space-between"><b>${esc(a.platform || "Hesap")}</b><button class="ib" onclick="editAcc('${a.id}')">✎</button></div>
+    ${row(a, "user", "Kullanıcı adı")}${row(a, "email", "E-posta")}${row(a, "pass", "Şifre", true)}${row(a, "phone", "Telefon")}
+    ${a.totp ? `<div class="vr"><span class="l">2FA kodu</span><span class="vv totp" data-totp="${a.id}">······</span><span class="sub tsec"></span><button class="ib" title="Kopyala" onclick="copyVal('${a.id}','totp')">⧉</button></div>` : ""}
+    ${row(a, "backup", "Yedek kodlar", true)}${a.note ? `<div class="sub" style="margin-top:6px;white-space:pre-wrap">${esc(a.note)}</div>` : ""}</div>`).join("")}</div>`).join("")
+    || `<div class="empty">İşletmelerin sosyal medya hesaplarını buraya ekle. Hepsi şifreli saklanır.</div>`}`;
+}
+function editAcc(id) {
+  const a = id ? vaultData.find(x => x.id === id) : {}, bizs = [...new Set(vaultData.map(x => x.biz).filter(Boolean))];
+  const f = (k, l, ph, t = "text") => `<div class="f"><label>${l}</label><input id="a_${k}" type="${t}" value="${esc(a[k] || "")}" placeholder="${ph}" autocomplete="off"></div>`;
+  openModal(`<h2>${id ? "Hesabı düzenle" : "Yeni hesap"}</h2>
+   <div class="f2"><div class="f"><label>İşletme</label><input id="a_biz" list="bizl" value="${esc(a.biz || "")}" placeholder="Ak Çarşı"><datalist id="bizl">${bizs.map(b => `<option value="${esc(b)}">`).join("")}</datalist></div>${f("platform", "Platform", "Instagram")}</div>
+   <div class="f2">${f("user", "Kullanıcı adı", "@akcarsi")}${f("email", "E-posta", "mail@ornek.com")}</div>
+   <div class="f2">${f("pass", "Şifre", "", "password")}${f("phone", "Telefon", "05xx")}</div>
+   ${f("totp", "2FA anahtarı (Authenticator kurulumundaki gizli anahtar)", "JBSW Y3DP EHPK 3PXP")}
+   <div class="f"><label>Yedek kodlar</label><textarea id="a_backup" rows="2">${esc(a.backup || "")}</textarea></div>
+   <div class="f"><label>Not</label><textarea id="a_note" rows="2">${esc(a.note || "")}</textarea></div>
+   <div class="acts"><div>${id ? `<button class="btn2 danger" onclick="delAcc('${id}')">Sil</button>` : ""}</div><div class="row-c"><button class="btn2" onclick="closeModal()">Vazgeç</button><button class="btn" onclick="saveAcc('${id || ""}')">Kaydet</button></div></div>`);
+}
+async function saveAcc(id) {
+  const o = {}; ["biz", "platform", "user", "email", "pass", "phone", "totp", "backup", "note"].forEach(k => o[k] = $("#a_" + k).value.trim());
+  if (id) Object.assign(vaultData.find(x => x.id === id), o); else vaultData.push({ id: uid(), ...o });
+  closeModal(); await vaultEncrypt(vaultData); vaultTouch();
+}
+async function delAcc(id) { if (!confirm("Bu hesap bilgisi kalıcı olarak silinsin mi?")) return; vaultData = vaultData.filter(x => x.id !== id); closeModal(); await vaultEncrypt(vaultData); }
+
 // ---------- SAĞ TIK MENÜSÜ (telefonda basılı tut) ----------
 const refOf = x => x.t === "ev" ? "ev:" + x.o.id : x.t === "inst" ? "inst:" + x.d.id + ":" + x.o.id : "exp:" + x.o.id;
 function ctxItems(ref) {
   const [t, a0, b] = ref.split(":"), a = decodeURIComponent(a0);
   const del = fn => ["🗑 Sil", () => { fn(); save(); }, "danger"];
+  if (t === "acc") return vaultData ? [["✎ Düzenle", () => editAcc(a)], ["🗑 Sil", () => delAcc(a), "danger"]] : [];
   if (t === "pln") { const p = db.plans.find(x => x.id === a); if (!p) return []; return [["✎ Adını değiştir", () => askModal("Müşteri adı", [["pl_c", "Müşteri adı", p.client]], () => { const c = fv("pl_c"); if (!c) return false; p.client = c; })], del(() => { trashPut("plan", p); db.plans = db.plans.filter(x => x.id !== a); })]; }
   if (t === "pmo") { const p = curPlan(), m = p?.months.find(x => x.id === a); if (!m) return []; return [["✎ Düzenle", () => planMonth(a)], del(() => { trashPut("pmonth", m, { plan: p.id }); p.months = p.months.filter(x => x.id !== a); })]; }
   if (t === "pit") { const m = curMonth(), it = m?.items.find(x => x.id === a); if (!it) return []; return [[it.done ? "○ Çekilmedi yap" : "✓ Çekildi yap", () => togglePit(a)], ["✎ Düzenle", () => planItem(a)], del(() => { trashPut("pitem", it, { plan: st.plan, month: st.pmonth }); m.items = m.items.filter(x => x.id !== a); })]; }
