@@ -52,7 +52,7 @@ function mergeObj(b, l, r, localWins) {
 function merge3(b, l, r) {
   b ||= {}; const lw = (l.updated || 0) >= (r.updated || 0), id = x => x.id, cn = x => norm(x.name);
   return { events: mergeKeyed(b.events, l.events, r.events, id, lw), debts: mergeKeyed(b.debts, l.debts, r.debts, id, lw), expenses: mergeKeyed(b.expenses, l.expenses, r.expenses, id, lw),
-    pages: mergeKeyed(b.pages, l.pages, r.pages, id, lw), clients: mergeKeyed(b.clients, l.clients, r.clients, cn, lw),
+    pages: mergeKeyed(b.pages, l.pages, r.pages, id, lw), plans: mergeKeyed(b.plans, l.plans, r.plans, id, lw), clients: mergeKeyed(b.clients, l.clients, r.clients, cn, lw),
     trash: mergeKeyed(b.trash, l.trash, r.trash, x => x.id, lw), notes: mergeObj(b.notes, l.notes, r.notes, lw), settings: mergeObj(b.settings, l.settings, r.settings, lw), updated: Math.max(l.updated || 0, r.updated || 0) };
 }
 const strip = d => { const { updated, ...rest } = d; return J(rest); };
@@ -108,7 +108,7 @@ const dateSet = () => { const s = new Set(db.events.filter(onCal).map(e => e.dat
 function render() {
   document.querySelectorAll("#nav button").forEach(b => b.classList.toggle("on", b.dataset.view === st.view));
   const m = $("#main");
-  m.innerHTML = ({ takvim: vTakvim, musteri: vMusteri, borc: vBorc, notlar: vNotlar, ayar: vAyar })[st.view]();
+  m.innerHTML = ({ takvim: vTakvim, musteri: vMusteri, borc: vBorc, notlar: vNotlar, icerik: vIcerik, ayar: vAyar })[st.view]();
   afterRender();
 }
 
@@ -416,14 +416,15 @@ function importData(inp) {
         const ids = new Set(db.events.map(x => x.id)), eAdd = (d.events || []).filter(x => !ids.has(x.id)); db.events.push(...eAdd);
         db.clients ||= []; let pAdd = 0; (d.clients || []).forEach(c => { const ex = db.clients.find(x => norm(x.name) === norm(c.name)); if (!ex) { db.clients.push(c); pAdd += (c.payments || []).length; return; } (c.payments || []).forEach(p => { ex.payments ||= []; if (!ex.payments.some(q => q.id === p.id)) { ex.payments.push(p); pAdd++; } }); });
         db.notes ||= {}; Object.entries(d.notes || {}).forEach(([k, v]) => { if (!(db.notes[k] || "").includes(v)) db.notes[k] = [db.notes[k], v].filter(Boolean).join("\n"); });
-        save(); const msg = [dAdd.length && dAdd.length + " borç", eAdd.length && eAdd.length + " iş", pAdd && pAdd + " ödeme"].filter(Boolean).join(", "); return alert(msg ? msg + " eklendi." : "Bu kayıtlar zaten ekli.");
+        const pids = new Set((db.plans ||= []).map(x => x.id)), plAdd = (d.plans || []).filter(x => !pids.has(x.id)); db.plans.push(...plAdd);
+        save(); const msg = [plAdd.length && plAdd.length + " içerik planı", dAdd.length && dAdd.length + " borç", eAdd.length && eAdd.length + " iş", pAdd && pAdd + " ödeme"].filter(Boolean).join(", "); return alert(msg ? msg + " eklendi." : "Bu kayıtlar zaten ekli.");
       } if (confirm("Mevcut veriler yedekle değiştirilsin mi?")) { db = Object.assign({ events: [], debts: [], expenses: [] }, d); save(); } } catch { alert("Dosya okunamadı."); } });
 }
 
 
 // ---------- GÜNCELLEME UYARISI ----------
 // Her yayında hem APP_VER hem version.json aynı sayıya yükseltilir.
-const APP_VER = "25";
+const APP_VER = "26";
 async function checkUpdate() {
   try {
     const { v } = await (await fetch("version.json?t=" + Date.now(), { cache: "no-store" })).json();
@@ -642,7 +643,7 @@ function savePayment(n, id) {
 function delPayment(n, id) { if (!confirm("Bu ödeme silinsin mi?")) return; const c = clientObj(n); trashPut("payment", c.payments.find(x => x.id === id), { client: n }); c.payments = c.payments.filter(x => x.id !== id); closeModal(); save(); }
 
 // ---------- ÇÖP KUTUSU (3 gün) ----------
-const TRASH_DAYS = 3, TT = { event: "İş", debt: "Borç", expense: "Gider", page: "Not sayfası", block: "Not satırı", client: "Müşteri", payment: "Ödeme" };
+const TRASH_DAYS = 3, TT = { plan: "İçerik planı", pmonth: "Plan ayı", pitem: "İçerik", event: "İş", debt: "Borç", expense: "Gider", page: "Not sayfası", block: "Not satırı", client: "Müşteri", payment: "Ödeme" };
 function trashPut(type, item, meta = {}) {
   if (!item) return;
   db.trash ||= []; const t = { id: uid(), type, at: Date.now(), item: JSON.parse(JSON.stringify(item)), meta };
@@ -659,6 +660,9 @@ function restoreTrash(id) {
   else if (t.type === "page") (db.pages ||= []).push(it);
   else if (t.type === "block") { const pg = (db.pages || []).find(p => p.id === m.page); if (pg) pg.blocks.splice(Math.min(m.at ?? pg.blocks.length, pg.blocks.length), 0, it); else (db.pages ||= []).push({ id: uid(), title: "Geri getirilenler", blocks: [it] }); }
   else if (t.type === "client") { (db.clients ||= []).push(it); (m.events || []).forEach(eid => { const e = db.events.find(x => x.id === eid); if (e) e.client = it.name; }); if (m.note) (db.notes ||= {})["musteri:" + norm(it.name)] = m.note; }
+  else if (t.type === "plan") (db.plans ||= []).push(it);
+  else if (t.type === "pmonth") { const p = (db.plans || []).find(x => x.id === m.plan); if (p) p.months.push(it); }
+  else if (t.type === "pitem") { const mo = (db.plans || []).find(x => x.id === m.plan)?.months.find(x => x.id === m.month); if (mo) mo.items.push(it); }
   else if (t.type === "payment") { const c = clientObj(m.client); (c.payments ||= []).push(it); }
   db.trash = db.trash.filter(x => x.id !== id); save(); toast(`${TT[t.type]} geri getirildi`);
 }
@@ -761,11 +765,54 @@ async function clientPdf(n, months) {
   wrap.remove();
 }
 
+// ---------- İÇERİK PLANLARI (müşteri → ay → içerik) ----------
+function vIcerik() {
+  db.plans ||= [];
+  const pl = db.plans.find(p => p.id === st.plan), mo = pl?.months.find(m => m.id === st.pmonth);
+  const prog = items => { const d = items.filter(i => i.done).length; return `<span class="sub">${d}/${items.length} çekildi</span><div class="prog" style="margin:6px 0 0"><div style="width:${items.length ? Math.round(d / items.length * 100) : 0}%"></div></div>`; };
+  if (pl && mo) return `<div class="top"><div class="row-c"><button class="ib" onclick="st.pmonth=null;render()">‹</button><h1>${esc(mo.name)}</h1></div><button class="btn" onclick="planItem()">+ İçerik ekle</button></div>
+    <div class="sub" style="margin:-8px 0 12px">${esc(pl.client)}${mo.topic ? " · " + esc(mo.topic) : ""}</div>${prog(mo.items)}
+    <div data-sortlist="pitems" style="margin-top:14px">${mo.items.map((it, i) => `<div class="pit ${it.done ? "done" : ""}" data-sort="${it.id}" data-ref="pit:${it.id}"><span class="grip">⋮⋮</span>
+      <span class="chk ${it.done ? "on" : ""}" onclick="togglePit('${it.id}')">${it.done ? "✓" : ""}</span><span class="pn">${i + 1}.</span><div class="bd" onclick="togglePit('${it.id}')">${esc(it.title)}</div></div>`).join("") || `<div class="empty">Bu ay için içerik başlıklarını ekle.</div>`}</div>`;
+  if (pl) return `<div class="top"><div class="row-c"><button class="ib" onclick="st.plan=null;render()">‹</button><h1>${esc(pl.client)}</h1></div><button class="btn" onclick="planMonth()">+ Ay ekle</button></div>
+    ${prog(pl.months.flatMap(m => m.items))}
+    <div class="pmgrid" style="margin-top:14px">${pl.months.map(m => `<div class="pmc" data-ref="pmo:${m.id}" onclick="st.pmonth='${m.id}';render()"><b>${esc(m.name)}</b><div class="sub">${esc(m.topic || "")}</div>${prog(m.items)}</div>`).join("") || `<div class="empty">Ay ekleyerek başla: Aralık, Ocak, Şubat…</div>`}</div>`;
+  return `<div class="top"><h1>İçerik planları</h1><button class="btn" onclick="planNew()">+ Müşteri ekle</button></div>
+    ${db.plans.map(p => { const all = p.months.flatMap(m => m.items); return `<div class="cp" data-ref="pln:${p.id}"><div class="cph" onclick="st.plan='${p.id}';st.pmonth=null;render()"><span class="av">${esc(p.client.split(/\s+/).map(w => w[0]).slice(0, 2).join("").toLocaleUpperCase("tr"))}</span>
+      <div class="bd"><b>${esc(p.client)}</b><div class="sub">${p.months.length} ay · ${all.filter(i => i.done).length}/${all.length} içerik çekildi</div></div><span class="cv">›</span></div></div>`; }).join("") || `<div class="empty">Her müşteri için aylık içerik listesi tut, çektiklerini işaretle.</div>`}`;
+}
+const curPlan = () => db.plans.find(p => p.id === st.plan), curMonth = () => curPlan()?.months.find(m => m.id === st.pmonth);
+function togglePit(id) { const it = curMonth().items.find(x => x.id === id); it.done = !it.done; save(); }
+function askModal(title, fields, onOk) {
+  openModal(`<h2>${title}</h2>${fields.map(([id, label, val, ph, area]) => `<div class="f"><label>${label}</label>${area ? `<textarea id="${id}" rows="6" placeholder="${ph || ""}">${esc(val || "")}</textarea>` : `<input id="${id}" value="${esc(val || "")}" placeholder="${ph || ""}">`}</div>`).join("")}
+  <div class="acts"><div></div><div class="row-c"><button class="btn2" onclick="closeModal()">Vazgeç</button><button class="btn" id="askok">Kaydet</button></div></div>`);
+  $("#askok").onclick = () => { if (onOk() !== false) { closeModal(); save(); } };
+  setTimeout(() => $("#" + fields[0][0])?.focus(), 30);
+}
+function planNew() { askModal("Yeni içerik planı", [["pl_c", "Müşteri adı", "", "Dt. Ferda Kaya"]], () => { const c = fv("pl_c"); if (!c) return false; const p = { id: uid(), client: c, months: [] }; db.plans.push(p); st.plan = p.id; }); }
+function planMonth(id) {
+  const m = id ? curPlan().months.find(x => x.id === id) : null;
+  askModal(m ? "Ayı düzenle" : "Ay ekle", [["pm_n", "Ay", m?.name, "Aralık 2026"], ["pm_t", "Konu (isteğe bağlı)", m?.topic, "Günlük alışkanlıklar"]], () => {
+    const n = fv("pm_n"); if (!n) return false; if (m) { m.name = n; m.topic = fv("pm_t"); } else curPlan().months.push({ id: uid(), name: n, topic: fv("pm_t"), items: [] }); });
+}
+function planItem(id) {
+  const it = id ? curMonth().items.find(x => x.id === id) : null;
+  askModal(it ? "İçeriği düzenle" : "İçerik ekle", [["pi_t", it ? "Başlık" : "Başlıklar (her satıra bir tane)", it?.title, "Yemekten hemen sonra fırçalamak", !it]], () => {
+    if (it) { const t = fv("pi_t"); if (!t) return false; it.title = t; return; }
+    const lines = $("#pi_t").value.split("\n").map(x => x.trim()).filter(Boolean); if (!lines.length) return false;
+    curMonth().items.push(...lines.map(t => ({ id: uid(), title: t, done: false })));
+  });
+}
+SORT_DONE.pitems = ids => { const m = curMonth(); m.items = ids.map(id => m.items.find(x => x.id === id)); saveQuiet(); render(); };
+
 // ---------- SAĞ TIK MENÜSÜ (telefonda basılı tut) ----------
 const refOf = x => x.t === "ev" ? "ev:" + x.o.id : x.t === "inst" ? "inst:" + x.d.id + ":" + x.o.id : "exp:" + x.o.id;
 function ctxItems(ref) {
   const [t, a0, b] = ref.split(":"), a = decodeURIComponent(a0);
   const del = fn => ["🗑 Sil", () => { fn(); save(); }, "danger"];
+  if (t === "pln") { const p = db.plans.find(x => x.id === a); if (!p) return []; return [["✎ Adını değiştir", () => askModal("Müşteri adı", [["pl_c", "Müşteri adı", p.client]], () => { const c = fv("pl_c"); if (!c) return false; p.client = c; })], del(() => { trashPut("plan", p); db.plans = db.plans.filter(x => x.id !== a); })]; }
+  if (t === "pmo") { const p = curPlan(), m = p?.months.find(x => x.id === a); if (!m) return []; return [["✎ Düzenle", () => planMonth(a)], del(() => { trashPut("pmonth", m, { plan: p.id }); p.months = p.months.filter(x => x.id !== a); })]; }
+  if (t === "pit") { const m = curMonth(), it = m?.items.find(x => x.id === a); if (!it) return []; return [[it.done ? "○ Çekilmedi yap" : "✓ Çekildi yap", () => togglePit(a)], ["✎ Düzenle", () => planItem(a)], del(() => { trashPut("pitem", it, { plan: st.plan, month: st.pmonth }); m.items = m.items.filter(x => x.id !== a); })]; }
   if (t === "cl") return [["✎ Düzenle", () => editClient(a)], ["+ İş ekle", () => newJobFor(a)], ["+ Ödeme ekle", () => editPayment(a)],
     del(() => { trashPut("client", (db.clients || []).find(x => norm(x.name) === norm(a)) || { name: a }, { events: clientJobs(a).map(e => e.id), note: db.notes?.["musteri:" + norm(a)] }); db.clients = (db.clients || []).filter(x => norm(x.name) !== norm(a)); db.events.forEach(e => { if (norm(e.client) === norm(a)) e.client = ""; }); })];
   if (t === "debt") { const d = db.debts.find(x => x.id === a); if (!d) return []; return [["✎ Düzenle", () => editDebt(a)], del(() => { trashPut("debt", d); db.debts = db.debts.filter(x => x.id !== a); })]; }

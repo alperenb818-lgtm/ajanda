@@ -202,3 +202,11 @@ main{flex:1;overflow:auto;padding:20px 24px 40px}
 .pdfdoc .psub b{color:#111;font-size:12.5px}
 .pays{margin:14px 0 4px}
 #toast{bottom:80px}
+/* içerik planları */
+.pmgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(200px,1fr));gap:10px}
+.pmc{background:var(--s1);border:1px solid var(--ln);border-radius:12px;padding:12px 14px;cursor:pointer}
+.pmc:hover{border-color:#3A3E48}.pmc b{font-weight:600;font-size:15px}
+.pit{display:flex;align-items:center;gap:10px;padding:10px 12px;background:var(--s1);border:1px solid var(--ln);border-radius:10px;margin-bottom:6px}
+.pit .chk{cursor:pointer}.pit .bd{flex:1;cursor:pointer}
+.pit .pn{color:var(--mu);font-size:12.5px;min-width:20px}
+.pit.done .bd{text-decoration:line-through;color:var(--mu)}.pit.done{opacity:.6}
