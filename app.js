@@ -11,7 +11,17 @@ function load() {
   try { return Object.assign({ events: [], debts: [], expenses: [] }, JSON.parse(localStorage.getItem(KEY)) || {}); }
   catch { return { events: [], debts: [], expenses: [] }; }
 }
-function save() { db.updated = Date.now(); localStorage.setItem(KEY, JSON.stringify(db)); render(); schedulePush(); }
+// Depolama dolarsa önce eski yedekleri budayıp tekrar dener (yoksa kayıt ve eşitleme dururdu)
+function safeSet(k, v) {
+  for (let i = 0; i < 40; i++) {
+    try { localStorage.setItem(k, v); return true; } catch {
+      const bk = JSON.parse(localStorage.getItem("ajanda-yedekler") || "[]"); if (!bk.length) return false;
+      bk.pop(); try { localStorage.setItem("ajanda-yedekler", JSON.stringify(bk)); } catch { localStorage.removeItem("ajanda-yedekler"); }
+    }
+  }
+  return false;
+}
+function save() { db.updated = Date.now(); safeSet(KEY, JSON.stringify(db)); render(); schedulePush(); }
 
 // ---------- EŞİTLEME (GitHub gizli gist) ----------
 const SK = "ajanda-sync"; // { token, gist }
@@ -68,12 +78,15 @@ async function pull() {
     const base = JSON.parse(localStorage.getItem(BASEK) || "null");
     const merged = merge3(base, db, remote);
     if (strip(merged) !== strip(db)) {
-      const bk = JSON.parse(localStorage.getItem("ajanda-yedekler") || "[]"); bk.unshift({ date: today(), label: "eşitleme öncesi", data: db }); localStorage.setItem("ajanda-yedekler", JSON.stringify(bk.slice(0, 35)));
-      db = Object.assign(db, merged); localStorage.setItem(KEY, JSON.stringify(db));
+      try { const bk = JSON.parse(localStorage.getItem("ajanda-yedekler") || "[]");
+        if (!bk.some(x => x.date === today() && x.label)) { bk.unshift({ date: today(), label: "eşitleme öncesi", data: db }); safeSet("ajanda-yedekler", JSON.stringify(bk.slice(0, 35))); } } catch {}
+      const vaultChanged = J(merged.vault) !== J(db.vault);
+      db = Object.assign(db, merged); safeSet(KEY, JSON.stringify(db));
+      if (vaultChanged) await vaultReload();
       const a = document.activeElement; if (!(a && (a.isContentEditable || /INPUT|TEXTAREA|SELECT/.test(a.tagName)))) render();
     }
     if (strip(merged) !== strip(remote)) await gh("/gists/" + gid, { method: "PATCH", body: JSON.stringify({ files: { "ajanda-data.json": { content: JSON.stringify(db) } } }) });
-    localStorage.setItem(BASEK, JSON.stringify(db));
+    safeSet(BASEK, JSON.stringify(db));
     setSync("Eşitlendi · " + new Date().toLocaleTimeString("tr-TR", { hour: "2-digit", minute: "2-digit" }));
   } catch (e) { setSync(e.message === "401" ? "Anahtar geçersiz" : "Çevrimdışı, sonra eşitlenecek"); }
   syncing = false; if (again) { again = false; pull(); }
@@ -405,8 +418,6 @@ function saveExp(id) {
 function delExp(id) { if (confirm("Bu gider silinsin mi?")) { trashPut("expense", db.expenses.find(e => e.id === id)); db.expenses = db.expenses.filter(e => e.id !== id); closeModal(); save(); } }
 
 function exportData() {
-  const a = document.createElement("a");
-  a.href = URL.createObjectURL(new Blob([JSON.stringify(db, null, 2)], { type: "application/json" }));
   saveFile(`ajanda-yedek-${today()}.json`, new Blob([JSON.stringify(db, null, 2)], { type: "application/json" })); return;
 }
 function importData(inp) {
@@ -424,7 +435,7 @@ function importData(inp) {
 
 // ---------- GÜNCELLEME UYARISI ----------
 // Her yayında hem APP_VER hem version.json aynı sayıya yükseltilir.
-const APP_VER = "28";
+const APP_VER = "29";
 async function checkUpdate() {
   try {
     const { v } = await (await fetch("version.json?t=" + Date.now(), { cache: "no-store" })).json();
@@ -453,7 +464,7 @@ const backups = () => JSON.parse(localStorage.getItem(BK) || "[]").map(b => ({ d
 async function dailyBackup() {
   const list = JSON.parse(localStorage.getItem(BK) || "[]"), d = today();
   if (list.some(b => b.date === d && !b.label)) return;
-  const isEmpty = !db.events.length && !db.debts.length && !db.expenses.length && !(db.clients || []).length;
+  const isEmpty = !db.events.length && !db.debts.length && !db.expenses.length && !(db.clients || []).length && !(db.plans || []).length && !(db.pages || []).length && !db.vault;
   if (isEmpty) return;
   list.unshift({ date: d, data: JSON.parse(JSON.stringify(db)) });
   const old = list.splice(30);
@@ -505,11 +516,11 @@ function appearancePanel() {
 }
 
 // ---------- NOTLAR (Notion tarzı bloklar) ----------
-function saveQuiet() { db.updated = Date.now(); localStorage.setItem(KEY, JSON.stringify(db)); schedulePush(); }
+function saveQuiet() { db.updated = Date.now(); safeSet(KEY, JSON.stringify(db)); schedulePush(); }
 const BT = { p: "Metin", h1: "Büyük başlık", h2: "Başlık", todo: "Yapılacak", li: "Madde", quote: "Alıntı" };
 function curPage() {
   db.pages ||= [];
-  if (!db.pages.length) db.pages.push({ id: uid(), title: "Notlarım", blocks: [{ id: uid(), type: "p", text: "" }] });
+  if (!db.pages.length) db.pages.push({ id: "ilk-sayfa", title: "Notlarım", blocks: [{ id: "ilk-blok", type: "p", text: "" }] });
   return db.pages.find(p => p.id === st.page) || db.pages[0];
 }
 function blockHtml(b) {
@@ -824,6 +835,7 @@ async function vaultCreate() {
   const a = $("#vp1").value, b = $("#vp2").value;
   if (a.length < 8) return vErr("Ana şifre en az 8 karakter olmalı.");
   if (a !== b) return vErr("İki şifre aynı değil.");
+  await pull(); if (db.vault) { render(); return vErr("Bu kasa başka cihazda zaten oluşturulmuş. O cihazdaki ana şifreyle aç."); }
   const salt = crypto.getRandomValues(new Uint8Array(16)); db.vault = { salt: b64(salt) };
   vaultKey = await deriveKey(a, salt); vaultData = []; await vaultEncrypt(vaultData); vaultTouch();
 }
@@ -832,6 +844,11 @@ async function vaultUnlock() {
     const pt = await crypto.subtle.decrypt({ name: "AES-GCM", iv: ub64(db.vault.iv) }, vaultKey, ub64(db.vault.ct));
     vaultData = JSON.parse(new TextDecoder().decode(pt)); vaultTouch(); render();
   } catch { vaultKey = null; vErr("Ana şifre yanlış."); }
+}
+async function vaultReload() {
+  if (!vaultKey) return;
+  try { const pt = await crypto.subtle.decrypt({ name: "AES-GCM", iv: ub64(db.vault.iv) }, vaultKey, ub64(db.vault.ct)); vaultData = JSON.parse(new TextDecoder().decode(pt)); }
+  catch { vaultLock(); }
 }
 function vErr(m) { const e = $("#verr"); if (e) e.textContent = m; }
 // 2FA: TOTP kod üretici (RFC 6238)
@@ -893,10 +910,12 @@ function editAcc(id, biz) {
 }
 async function saveAcc(id) {
   const o = {}; ["biz", "platform", "user", "email", "pass", "phone", "totp", "backup", "note"].forEach(k => o[k] = $("#a_" + k).value.trim());
+  closeModal(); await pull(); if (!vaultData) return toast("Kasa kilitlendi, değişiklik kaydedilmedi");
+  if (id && !vaultData.find(x => x.id === id)) id = "";
   if (id) Object.assign(vaultData.find(x => x.id === id), o); else vaultData.push({ id: uid(), ...o });
-  closeModal(); await vaultEncrypt(vaultData); vaultTouch();
+  await vaultEncrypt(vaultData); vaultTouch();
 }
-async function delAcc(id) { if (!confirm("Bu hesap bilgisi kalıcı olarak silinsin mi?")) return; vaultData = vaultData.filter(x => x.id !== id); closeModal(); await vaultEncrypt(vaultData); }
+async function delAcc(id) { if (!confirm("Bu hesap bilgisi kalıcı olarak silinsin mi?")) return; await pull(); if (!vaultData) return; vaultData = vaultData.filter(x => x.id !== id); closeModal(); await vaultEncrypt(vaultData); }
 
 // ---------- SAĞ TIK MENÜSÜ (telefonda basılı tut) ----------
 const refOf = x => x.t === "ev" ? "ev:" + x.o.id : x.t === "inst" ? "inst:" + x.d.id + ":" + x.o.id : "exp:" + x.o.id;
@@ -945,6 +964,9 @@ addEventListener("keydown", e => { if (e.key === "Escape") closeCtx(); });
 addEventListener("scroll", closeCtx, true);
 
 // ---------- BAŞLAT ----------
+try { const bk = JSON.parse(localStorage.getItem("ajanda-yedekler") || "[]"), seen = new Set();
+  const clean = bk.filter(b => { const k = b.date + (b.label || ""); if (seen.has(k)) return false; seen.add(k); return true; });
+  if (clean.length !== bk.length) safeSet("ajanda-yedekler", JSON.stringify(clean)); } catch {}
 purgeTrash();
 applyAppearance();
 applyNavOrder();
