@@ -21,7 +21,7 @@ function safeSet(k, v) {
   }
   return false;
 }
-function save() { db.updated = Date.now(); safeSet(KEY, JSON.stringify(db)); render(); schedulePush(); }
+function save() { db.updated = Date.now(); safeSet(KEY, JSON.stringify(db)); render(); schedulePush(); scheduleReminders(); }
 
 // ---------- EŞİTLEME (GitHub gizli gist) ----------
 const SK = "ajanda-sync"; // { token, gist }
@@ -62,7 +62,7 @@ function mergeObj(b, l, r, localWins) {
 function merge3(b, l, r) {
   b ||= {}; const lw = (l.updated || 0) >= (r.updated || 0), id = x => x.id, cn = x => norm(x.name);
   return { events: mergeKeyed(b.events, l.events, r.events, id, lw), debts: mergeKeyed(b.debts, l.debts, r.debts, id, lw), expenses: mergeKeyed(b.expenses, l.expenses, r.expenses, id, lw),
-    pages: mergeKeyed(b.pages, l.pages, r.pages, id, lw), plans: mergeKeyed(b.plans, l.plans, r.plans, id, lw), clients: mergeKeyed(b.clients, l.clients, r.clients, cn, lw),
+    pages: mergeKeyed(b.pages, l.pages, r.pages, id, lw), plans: mergeKeyed(b.plans, l.plans, r.plans, id, lw), quotes: mergeKeyed(b.quotes, l.quotes, r.quotes, id, lw), gear: mergeKeyed(b.gear, l.gear, r.gear, id, lw), clients: mergeKeyed(b.clients, l.clients, r.clients, cn, lw),
     trash: mergeKeyed(b.trash, l.trash, r.trash, x => x.id, lw), notes: mergeObj(b.notes, l.notes, r.notes, lw), settings: mergeObj(b.settings, l.settings, r.settings, lw), vault: J(l.vault) === J(r.vault) ? l.vault : J(l.vault) === J(b.vault) ? r.vault : J(r.vault) === J(b.vault) ? l.vault : (lw ? l.vault : r.vault), updated: Math.max(l.updated || 0, r.updated || 0) };
 }
 const strip = d => { const { updated, ...rest } = d; return J(rest); };
@@ -121,7 +121,7 @@ const dateSet = () => { const s = new Set(db.events.filter(onCal).map(e => e.dat
 function render() {
   document.querySelectorAll("#nav button").forEach(b => b.classList.toggle("on", b.dataset.view === st.view));
   const m = $("#main");
-  m.innerHTML = ({ takvim: vTakvim, musteri: vMusteri, borc: vBorc, notlar: vNotlar, icerik: vIcerik, hesap: vHesap, ayar: vAyar })[st.view]();
+  m.innerHTML = ({ takvim: vTakvim, musteri: vMusteri, borc: vBorc, notlar: vNotlar, icerik: vIcerik, hesap: vHesap, teklif: vTeklif, ekipman: vEkipman, ayar: vAyar })[st.view]();
   afterRender();
 }
 
@@ -318,7 +318,7 @@ function vGider(tabs) {
 }
 
 function vAyar() {
-  return `<div class="top"><h1>Ayarlar</h1></div>${trashPanel()}${appearancePanel()}<div class="stat" style="margin-bottom:10px"><label class="row-c" style="cursor:pointer;justify-content:space-between"><span><b style="font-weight:600">Kredi taksitlerini takvimde göster</b><div class="l">Kapalıyken taksitler sadece Borçlar sayfasında görünür.</div></span><input type="checkbox" style="width:auto" ${db.settings?.showInst ? "checked" : ""} onchange="(db.settings ||= {}).showInst = this.checked; save()"></label></div><div class="stat" style="margin-bottom:10px"><b style="font-weight:600">PDF başlığı</b><div class="l" style="margin:4px 0 8px">Müşteriye gönderdiğin aylık dökümlerin üstünde görünecek ad.</div><input value="${esc(db.settings?.brand || "")}" placeholder="Alperen · Fotoğraf & Video" onchange="(db.settings ||= {}).brand = this.value.trim(); saveQuiet()"></div>
+  return `<div class="top"><h1>Ayarlar</h1></div>${remindPanel()}${trashPanel()}${appearancePanel()}<div class="stat" style="margin-bottom:10px"><label class="row-c" style="cursor:pointer;justify-content:space-between"><span><b style="font-weight:600">Kredi taksitlerini takvimde göster</b><div class="l">Kapalıyken taksitler sadece Borçlar sayfasında görünür.</div></span><input type="checkbox" style="width:auto" ${db.settings?.showInst ? "checked" : ""} onchange="(db.settings ||= {}).showInst = this.checked; save()"></label></div><div class="stat" style="margin-bottom:10px"><b style="font-weight:600">PDF başlığı</b><div class="l" style="margin:4px 0 8px">Müşteriye gönderdiğin aylık dökümlerin üstünde görünecek ad.</div><input value="${esc(db.settings?.brand || "")}" placeholder="Alperen · Fotoğraf & Video" onchange="(db.settings ||= {}).brand = this.value.trim(); saveQuiet()"><div class="l" style="margin:10px 0 6px">İletişim / IBAN (teklif ve faturalarda en altta görünür)</div><textarea rows="3" placeholder="Tel: 05xx · mail@ornek.com&#10;IBAN: TR..." onchange="(db.settings ||= {}).contact = this.value.trim(); saveQuiet()">${esc(db.settings?.contact || "")}</textarea></div>
   <div class="stat" style="margin-bottom:10px"><b style="font-weight:600">Telefon ↔ Mac eşitleme</b>
   ${sync.token ? `<div class="l" style="margin:4px 0 10px">Açık. Durum: <span id="syncst">${syncMsg || "—"}</span></div><div class="row-c"><button class="btn" onclick="pull()">Şimdi eşitle</button><button class="btn2 danger" onclick="disconnectSync()">Kapat</button></div>`
     : `<div class="l" style="margin:4px 0 10px">GitHub'da sadece "gist" izni olan bir anahtar (token) oluştur ve buraya yapıştır. Her cihazda bir kez yapılır.</div>
@@ -435,7 +435,7 @@ function importData(inp) {
 
 // ---------- GÜNCELLEME UYARISI ----------
 // Her yayında hem APP_VER hem version.json aynı sayıya yükseltilir.
-const APP_VER = "29";
+const APP_VER = "30";
 async function checkUpdate() {
   try {
     const { v } = await (await fetch("version.json?t=" + Date.now(), { cache: "no-store" })).json();
@@ -654,7 +654,7 @@ function savePayment(n, id) {
 function delPayment(n, id) { if (!confirm("Bu ödeme silinsin mi?")) return; const c = clientObj(n); trashPut("payment", c.payments.find(x => x.id === id), { client: n }); c.payments = c.payments.filter(x => x.id !== id); closeModal(); save(); }
 
 // ---------- ÇÖP KUTUSU (3 gün) ----------
-const TRASH_DAYS = 3, TT = { plan: "İçerik planı", pmonth: "Plan ayı", pitem: "İçerik", event: "İş", debt: "Borç", expense: "Gider", page: "Not sayfası", block: "Not satırı", client: "Müşteri", payment: "Ödeme" };
+const TRASH_DAYS = 3, TT = { quote: "Teklif/fatura", gear: "Ekipman", plan: "İçerik planı", pmonth: "Plan ayı", pitem: "İçerik", event: "İş", debt: "Borç", expense: "Gider", page: "Not sayfası", block: "Not satırı", client: "Müşteri", payment: "Ödeme" };
 function trashPut(type, item, meta = {}) {
   if (!item) return;
   db.trash ||= []; const t = { id: uid(), type, at: Date.now(), item: JSON.parse(JSON.stringify(item)), meta };
@@ -672,6 +672,8 @@ function restoreTrash(id) {
   else if (t.type === "block") { const pg = (db.pages || []).find(p => p.id === m.page); if (pg) pg.blocks.splice(Math.min(m.at ?? pg.blocks.length, pg.blocks.length), 0, it); else (db.pages ||= []).push({ id: uid(), title: "Geri getirilenler", blocks: [it] }); }
   else if (t.type === "client") { (db.clients ||= []).push(it); (m.events || []).forEach(eid => { const e = db.events.find(x => x.id === eid); if (e) e.client = it.name; }); if (m.note) (db.notes ||= {})["musteri:" + norm(it.name)] = m.note; }
   else if (t.type === "plan") (db.plans ||= []).push(it);
+  else if (t.type === "quote") (db.quotes ||= []).push(it);
+  else if (t.type === "gear") (db.gear ||= []).push(it);
   else if (t.type === "pmonth") { const p = (db.plans || []).find(x => x.id === m.plan); if (p) p.months.push(it); }
   else if (t.type === "pitem") { const mo = (db.plans || []).find(x => x.id === m.plan)?.months.find(x => x.id === m.month); if (mo) mo.items.push(it); }
   else if (t.type === "payment") { const c = clientObj(m.client); (c.payments ||= []).push(it); }
@@ -917,6 +919,136 @@ async function saveAcc(id) {
 }
 async function delAcc(id) { if (!confirm("Bu hesap bilgisi kalıcı olarak silinsin mi?")) return; await pull(); if (!vaultData) return; vaultData = vaultData.filter(x => x.id !== id); closeModal(); await vaultEncrypt(vaultData); }
 
+// ---------- ORTAK PDF ----------
+const pdfFoot = () => db.settings?.contact ? `<div class="pcontact">${esc(db.settings.contact).replace(/\n/g, "<br>")}</div>` : "";
+async function makePdf(html, fname) {
+  const el = document.createElement("div"); el.className = "pdfdoc"; el.innerHTML = html;
+  const wrap = document.createElement("div"); wrap.className = "pdfwrap"; wrap.appendChild(el); document.body.appendChild(wrap);
+  try {
+    if (!window.html2pdf) await loadScript("https://cdnjs.cloudflare.com/ajax/libs/html2pdf.js/0.10.1/html2pdf.bundle.min.js");
+    const blob = await html2pdf().set({ margin: [12, 12, 14, 12], image: { type: "jpeg", quality: 0.96 }, html2canvas: { scale: 2, backgroundColor: "#ffffff" }, jsPDF: { unit: "mm", format: "a4" }, enableLinks: true, pagebreak: { mode: ["css", "legacy"], avoid: ["tr", ".pmh"] } }).from(el).outputPdf("blob");
+    saveFile(fname.replace(/[\\/:*?"<>|]/g, ""), blob);
+  } catch { alert("PDF oluşturulamadı. İnternet bağlantını kontrol et."); }
+  wrap.remove();
+}
+const fmtD = k => { const d = parse(k); return `${d.getDate()} ${AYLAR[d.getMonth()]} ${d.getFullYear()}`; };
+
+// ---------- TEKLİF / FATURA ----------
+function nextNo(type) { const y = new Date().getFullYear(), pre = (type === "fatura" ? "F" : "T") + "-" + y + "-"; const n = (db.quotes || []).filter(q => (q.no || "").startsWith(pre)).map(q => +q.no.slice(pre.length) || 0); return pre + String(Math.max(0, ...n) + 1).padStart(3, "0"); }
+function qTotals(q) { const ara = q.items.reduce((s, i) => s + (+i.q || 0) * (+i.p || 0), 0), kdv = ara * (+q.kdv || 0) / 100; return { ara, kdv, top: ara + kdv }; }
+function vTeklif() {
+  const list = [...(db.quotes || [])].sort((a, b) => b.date.localeCompare(a.date) || b.no.localeCompare(a.no));
+  return `<div class="top"><h1>🧾 Teklif ve fatura</h1><div class="row-c"><button class="btn2" onclick="editQuote(null,'fatura')">+ Fatura</button><button class="btn" onclick="editQuote(null,'teklif')">+ Teklif</button></div></div>
+  ${list.map(q => `<div class="item" data-ref="q:${q.id}" onclick="editQuote('${q.id}')"><span class="pill ${q.type === "fatura" ? "p-ok" : "p-kap"}">${q.type === "fatura" ? "Fatura" : "Teklif"}</span>
+    <div class="bd"><div><b style="font-weight:600">${esc(q.client || "Müşteri")}</b> · ${esc(q.no)}</div><div class="sub">${fmtD(q.date)} · ${q.items.length} kalem</div></div>
+    <b style="font-weight:600">${tl(qTotals(q).top)}</b><button class="btn2 pdfb" onclick="event.stopPropagation();quotePdf('${q.id}')">⤓ PDF</button></div>`).join("") || `<div class="empty">Müşteriye fiyat teklifi ya da fatura hazırla, PDF olarak indir.</div>`}`;
+}
+function editQuote(id, type) {
+  const q = id ? db.quotes.find(x => x.id === id) : { type, no: nextNo(type), date: today(), valid: 15, client: "", kdv: 0, note: "", items: [{ d: "", q: 1, p: "" }] };
+  st.qdraft = JSON.parse(JSON.stringify(q)); st.qid = id || "";
+  drawQuote();
+}
+function drawQuote() {
+  const q = st.qdraft, t = qTotals(q);
+  openModal(`<h2>${st.qid ? "Düzenle" : q.type === "fatura" ? "Yeni fatura" : "Yeni teklif"}</h2>
+  <div class="f2"><div class="f"><label>Tür</label><select onchange="st.qdraft.type=this.value;drawQuote()"><option value="teklif" ${q.type === "teklif" ? "selected" : ""}>Teklif</option><option value="fatura" ${q.type === "fatura" ? "selected" : ""}>Fatura</option></select></div><div class="f"><label>Numara</label><input value="${esc(q.no)}" onchange="st.qdraft.no=this.value"></div></div>
+  <div class="f"><label>Müşteri</label><input list="qcl" value="${esc(q.client)}" onchange="st.qdraft.client=this.value" placeholder="Bayramlar Koleji"><datalist id="qcl">${clientNames().map(n => `<option value="${esc(n)}">`).join("")}</datalist></div>
+  <div class="f2"><div class="f"><label>Tarih</label><input type="date" value="${q.date}" onchange="st.qdraft.date=this.value"></div>
+  ${q.type === "teklif" ? `<div class="f"><label>Geçerlilik (gün)</label><input type="number" value="${q.valid || ""}" onchange="st.qdraft.valid=+this.value"></div>` : `<div class="f"><label>Son ödeme tarihi</label><input type="date" value="${q.due || ""}" onchange="st.qdraft.due=this.value"></div>`}</div>
+  <div class="l" style="margin:6px 0">Kalemler</div>
+  ${q.items.map((it, i) => `<div class="qrow"><input placeholder="Hizmet / ürün" value="${esc(it.d)}" onchange="st.qdraft.items[${i}].d=this.value"><input type="number" class="qn" title="Adet" value="${it.q}" onchange="st.qdraft.items[${i}].q=+this.value;drawQuote()"><input type="number" class="qp" placeholder="Birim ₺" value="${it.p}" onchange="st.qdraft.items[${i}].p=+this.value;drawQuote()"><button class="ib danger" onclick="st.qdraft.items.splice(${i},1);drawQuote()">✕</button></div>`).join("")}
+  <button class="btn2" onclick="st.qdraft.items.push({d:'',q:1,p:''});drawQuote()">+ Kalem ekle</button>
+  <div class="f2" style="margin-top:10px"><div class="f"><label>KDV</label><select onchange="st.qdraft.kdv=+this.value;drawQuote()">${[0, 1, 10, 20].map(k => `<option value="${k}" ${+q.kdv === k ? "selected" : ""}>${k ? "%" + k : "KDV yok"}</option>`).join("")}</select></div>
+  <div class="f"><label>Toplam</label><div style="padding:10px 0;font-weight:600">${tl(t.top)}${t.kdv ? ` <span class="sub">(KDV ${tl(t.kdv)})</span>` : ""}</div></div></div>
+  <div class="f"><label>Not / şartlar</label><textarea rows="2" onchange="st.qdraft.note=this.value" placeholder="Kapora %30, teslim 7 gün…">${esc(q.note)}</textarea></div>
+  <div class="acts"><div>${st.qid ? `<button class="btn2 danger" onclick="closeModal();ctxItems('q:${st.qid}').at(-1)[1]()">Sil</button>` : ""}</div><div class="row-c"><button class="btn2" onclick="closeModal()">Vazgeç</button><button class="btn2" onclick="saveQuote(true)">⤓ Kaydet + PDF</button><button class="btn" onclick="saveQuote()">Kaydet</button></div></div>`);
+}
+function saveQuote(pdf) {
+  document.activeElement?.blur?.(); const q = st.qdraft; q.items = q.items.filter(i => i.d || +i.p);
+  if (!q.items.length) return alert("En az bir kalem gir.");
+  db.quotes ||= []; let id = st.qid;
+  if (id) Object.assign(db.quotes.find(x => x.id === id), q); else { id = uid(); db.quotes.push({ ...q, id }); }
+  closeModal(); save(); if (pdf) quotePdf(id);
+}
+function quotePdf(id) {
+  const q = db.quotes.find(x => x.id === id), t = qTotals(q), f = q.type === "fatura", brand = db.settings?.brand || "AJANDA";
+  const extra = f ? (q.due ? `Son ödeme: ${fmtD(q.due)}` : "") : (q.valid ? `Geçerlilik: ${q.valid} gün` : "");
+  makePdf(`<div class="ph"><div><div class="pb">${esc(brand)}</div><div class="pm">${f ? "Fatura" : "Fiyat teklifi"}</div></div><div style="text-align:right"><div class="pc">${esc(q.client || "")}</div><div class="pm">${esc(q.no)} · ${fmtD(q.date)}</div>${extra ? `<div class="pm">${extra}</div>` : ""}</div></div>
+   <table><thead><tr><th>#</th><th>Açıklama</th><th style="text-align:right">Adet</th><th style="text-align:right">Birim fiyat</th><th style="text-align:right">Tutar</th></tr></thead><tbody>
+   ${q.items.map((i, n) => `<tr><td>${n + 1}</td><td>${esc(i.d)}</td><td style="text-align:right">${+i.q || 0}</td><td style="text-align:right">${tl(i.p)}</td><td style="text-align:right">${tl((+i.q || 0) * (+i.p || 0))}</td></tr>`).join("")}</tbody></table>
+   <div class="qtot"><div><span>Ara toplam</span><b>${tl(t.ara)}</b></div>${t.kdv ? `<div><span>KDV %${q.kdv}</span><b>${tl(t.kdv)}</b></div>` : ""}<div class="pk"><span>Genel toplam</span><b>${tl(t.top)}</b></div></div>
+   ${q.note ? `<div class="pnote">${esc(q.note).replace(/\n/g, "<br>")}</div>` : ""}${pdfFoot()}`, `${q.client || "Müşteri"} - ${f ? "Fatura" : "Teklif"} ${q.no}.pdf`);
+}
+
+// ---------- EKİPMAN LİSTESİ ----------
+const GCAT = ["Kamera", "Lens", "Drone", "Işık", "Ses", "Gimbal / Stabilizer", "Aksesuar", "Diğer"];
+function vEkipman() {
+  const g = db.gear || [], by = c => g.filter(x => (x.cat || "Diğer") === c);
+  return `<div class="top"><h1>🎥 Ekipman</h1><div class="row-c"><button class="btn2" onclick="gearPdf()">⤓ PDF indir</button><button class="btn" onclick="editGear()">+ Ekipman ekle</button></div></div>
+  <div class="sub" style="margin:-6px 0 12px">PDF'e sadece işaretli olanlar girer. Sağ tıkla düzenle / sil.</div>
+  ${GCAT.filter(c => by(c).length).map(c => `<div class="sub" style="margin:14px 0 6px;font-weight:600;color:var(--tx);font-size:14px">${c}</div><div data-sortlist="gear">${by(c).map(x => `<div class="pit ${x.off ? "done" : ""}" data-sort="${x.id}" data-ref="g:${x.id}"><span class="grip">⋮⋮</span>
+    <span class="chk ${x.off ? "" : "on"}" onclick="toggleGear('${x.id}')">${x.off ? "" : "✓"}</span><div class="bd" onclick="editGear('${x.id}')"><div>${esc(x.name)}${+x.n > 1 ? ` <span class="sub">× ${x.n}</span>` : ""}</div>${x.note ? `<div class="sub">${esc(x.note)}</div>` : ""}</div></div>`).join("")}</div>`).join("")
+    || `<div class="empty">Kamera, lens, drone, ışık… ekipmanlarını ekle, müşteriye PDF olarak gönder.</div>`}`;
+}
+function toggleGear(id) { const x = db.gear.find(y => y.id === id); x.off = !x.off; save(); }
+function editGear(id) {
+  const x = id ? db.gear.find(y => y.id === id) : { cat: "Kamera", n: 1 };
+  openModal(`<h2>${id ? "Ekipmanı düzenle" : "Yeni ekipman"}</h2>
+  <div class="f2"><div class="f"><label>Kategori</label><select id="g_cat">${GCAT.map(c => `<option ${x.cat === c ? "selected" : ""}>${c}</option>`).join("")}</select></div><div class="f"><label>Adet</label><input type="number" id="g_n" value="${x.n || 1}" min="1"></div></div>
+  <div class="f"><label>Ekipman</label><input id="g_name" value="${esc(x.name)}" placeholder="Sony FX3"></div>
+  <div class="f"><label>Açıklama (isteğe bağlı)</label><input id="g_note" value="${esc(x.note)}" placeholder="4K 120fps, full frame"></div>
+  <div class="acts"><div>${id ? `<button class="btn2 danger" onclick="closeModal();ctxItems('g:${id}').at(-1)[1]()">Sil</button>` : ""}</div><div class="row-c"><button class="btn2" onclick="closeModal()">Vazgeç</button><button class="btn" onclick="saveGear('${id || ""}')">Kaydet</button></div></div>`);
+}
+function saveGear(id) {
+  const o = { cat: fv("g_cat"), n: Math.max(1, +fv("g_n") || 1), name: fv("g_name"), note: fv("g_note") }; if (!o.name) return $("#g_name").focus();
+  db.gear ||= []; if (id) Object.assign(db.gear.find(y => y.id === id), o); else db.gear.push({ id: uid(), ...o });
+  closeModal(); save();
+}
+SORT_DONE.gear = ids => { const rest = db.gear.filter(x => !ids.includes(x.id)); db.gear = [...rest, ...ids.map(id => db.gear.find(x => x.id === id))]; saveQuiet(); };
+function gearPdf() {
+  const g = (db.gear || []).filter(x => !x.off); if (!g.length) return alert("PDF'e girecek ekipman yok.");
+  const brand = db.settings?.brand || "AJANDA";
+  makePdf(`<div class="ph"><div><div class="pb">${esc(brand)}</div><div class="pm">Ekipman listesi</div></div><div style="text-align:right"><div class="pm">${fmtD(today())}</div><div class="pm">${g.reduce((s, x) => s + (+x.n || 1), 0)} parça</div></div></div>
+   ${GCAT.filter(c => g.some(x => (x.cat || "Diğer") === c)).map(c => `<div class="pmh"><b>${c}</b></div><table><tbody>${g.filter(x => (x.cat || "Diğer") === c).map(x => `<tr><td style="width:55%"><b>${esc(x.name)}</b></td><td>${esc(x.note || "")}</td><td style="text-align:right;white-space:nowrap">${+x.n > 1 ? "× " + x.n : ""}</td></tr>`).join("")}</tbody></table>`).join("")}
+   ${pdfFoot()}`, `${brand} - Ekipman listesi.pdf`);
+}
+
+// ---------- ÇEKİM HATIRLATICISI (ntfy ile telefona bildirim) ----------
+// ntfy en fazla 3 gün sonrası için bildirim kurabildiği için, uygulama her açıldığında önümüzdeki 3 günün hatırlatmaları kurulur/güncellenir.
+const NTFY = "https://ntfy.sh";
+function remindPanel() {
+  const n = db.settings?.ntfy;
+  return `<div class="stat" style="margin-bottom:10px"><b style="font-weight:600">🔔 Çekim hatırlatıcısı</b>
+  ${n ? `<div class="l" style="margin:4px 0 8px">Takvimdeki çekimler için telefonuna bildirim gelir: <b>1 gün önce</b> ve <b>2 saat önce</b>. Saati girilmemiş çekimler 09:00 sayılır.</div>
+    <div class="l">Telefonunda <b>ntfy</b> uygulamasında abone olacağın kanal:</div>
+    <div class="row-c" style="margin:6px 0 10px"><code class="tok">${esc(n)}</code><button class="btn2" onclick="navigator.clipboard.writeText('${esc(n)}').then(()=>toast('Kopyalandı'))">⧉ Kopyala</button></div>
+    <div class="row-c"><button class="btn" onclick="testNtfy()">Deneme bildirimi gönder</button><button class="btn2 danger" onclick="if(confirm('Hatırlatıcı kapatılsın mı?')){db.settings.ntfy='';save()}">Kapat</button></div>`
+  : `<div class="l" style="margin:4px 0 10px">Ücretsiz <b>ntfy</b> uygulamasıyla çekimden 1 gün ve 2 saat önce telefonuna bildirim gelir.</div><button class="btn" onclick="(db.settings ||= {}).ntfy='ajanda-'+crypto.randomUUID().replace(/-/g,'').slice(0,20);save()">Hatırlatıcıyı aç</button>`}</div>`;
+}
+async function ntfySend(body) { const r = await fetch(NTFY + "/", { method: "POST", body: JSON.stringify({ topic: db.settings.ntfy, ...body }) }); if (!r.ok) throw new Error(r.status); }
+async function testNtfy() { try { await ntfySend({ title: "AJANDA", message: "Bildirimler çalışıyor ✓", tags: ["white_check_mark"] }); toast("Gönderildi, telefonuna bakın"); } catch { alert("Gönderilemedi. İnternet bağlantını kontrol et."); } }
+let remT;
+function scheduleReminders() { clearTimeout(remT); remT = setTimeout(runReminders, 4000); }
+async function runReminders() {
+  const topic = db.settings?.ntfy; if (!topic) return;
+  const local = JSON.parse(localStorage.getItem("ajanda-hatirlatma") || "{}"), now = Date.now(), want = {};
+  for (const e of db.events) {
+    if (!onCal(e)) continue;
+    const [h, m] = (e.time || "09:00").split(":").map(Number), start = parse(e.date); start.setHours(h || 0, m || 0, 0, 0);
+    for (const [off, label] of [[864e5, "Yarın"], [72e5, "2 saat sonra"]]) {
+      const at = start.getTime() - off; if (at < now + 60000 || at > now + 71 * 36e5) continue;
+      want[`aj${e.id.replace(/[^a-z0-9]/gi, "")}${off === 864e5 ? "g" : "s"}`] = { at, title: `${label}: ${e.title}`, message: [e.time ? "Saat " + e.time : "Saat girilmemiş", e.place, e.client].filter(Boolean).join(" · ") };
+    }
+  }
+  try {
+    for (const [seq, w] of Object.entries(want)) { const sig = w.at + w.title + w.message; if (local[seq] === sig) continue;
+      await ntfySend({ title: w.title, message: w.message, tags: ["camera"], priority: 4, delay: String(Math.floor(w.at / 1000)), sequence_id: seq }); local[seq] = sig; }
+    for (const seq of Object.keys(local)) if (!want[seq]) { await fetch(`${NTFY}/${topic}/${seq}`, { method: "DELETE" }).catch(() => {}); delete local[seq]; }
+    localStorage.setItem("ajanda-hatirlatma", JSON.stringify(local));
+  } catch {}
+}
+setInterval(runReminders, 30 * 60 * 1000);
+
 // ---------- SAĞ TIK MENÜSÜ (telefonda basılı tut) ----------
 const refOf = x => x.t === "ev" ? "ev:" + x.o.id : x.t === "inst" ? "inst:" + x.d.id + ":" + x.o.id : "exp:" + x.o.id;
 function ctxItems(ref) {
@@ -924,6 +1056,8 @@ function ctxItems(ref) {
   const del = fn => ["🗑 Sil", () => { fn(); save(); }, "danger"];
   if (t === "vbiz") { const n = decodeURIComponent(a0); return vaultData ? [["+ Hesap ekle", () => editAcc(null, n)], ["✎ Adını değiştir", () => askModal("İşletme adı", [["vb_n", "İşletme adı", n]], () => { const nn = fv("vb_n"); if (!nn) return false; vaultData.forEach(x => { if (x.biz === n) x.biz = nn; }); vaultEncrypt(vaultData); })], ["🗑 İşletmeyi ve hesaplarını sil", async () => { if (!confirm(n + " ve içindeki tüm hesaplar kalıcı olarak silinsin mi?")) return; vaultData = vaultData.filter(x => x.biz !== n); await vaultEncrypt(vaultData); }, "danger"]] : []; }
   if (t === "acc") return vaultData ? [["✎ Düzenle", () => editAcc(a)], ["🗑 Sil", () => delAcc(a), "danger"]] : [];
+  if (t === "q") { const x = (db.quotes || []).find(y => y.id === a); if (!x) return []; return [["✎ Düzenle", () => editQuote(a)], ["⤓ PDF indir", () => quotePdf(a)], ["⧉ Çoğalt", () => { db.quotes.push({ ...JSON.parse(JSON.stringify(x)), id: uid(), no: nextNo(x.type), date: today() }); save(); }], del(() => { trashPut("quote", x); db.quotes = db.quotes.filter(y => y.id !== a); })]; }
+  if (t === "g") { const x = (db.gear || []).find(y => y.id === a); if (!x) return []; return [["✎ Düzenle", () => editGear(a)], [x.off ? "☑ PDF'e dahil et" : "☐ PDF'ten çıkar", () => { x.off = !x.off; save(); }], del(() => { trashPut("gear", x); db.gear = db.gear.filter(y => y.id !== a); })]; }
   if (t === "pln") { const p = db.plans.find(x => x.id === a); if (!p) return []; return [["✎ Adını değiştir", () => askModal("Müşteri adı", [["pl_c", "Müşteri adı", p.client]], () => { const c = fv("pl_c"); if (!c) return false; p.client = c; })], del(() => { trashPut("plan", p); db.plans = db.plans.filter(x => x.id !== a); })]; }
   if (t === "pmo") { const p = curPlan(), m = p?.months.find(x => x.id === a); if (!m) return []; return [["✎ Düzenle", () => planMonth(a)], del(() => { trashPut("pmonth", m, { plan: p.id }); p.months = p.months.filter(x => x.id !== a); })]; }
   if (t === "pit") { const m = curMonth(), it = m?.items.find(x => x.id === a); if (!it) return []; return [[it.done ? "○ Çekilmedi yap" : "✓ Çekildi yap", () => togglePit(a)], ["✎ Düzenle", () => planItem(a)], del(() => { trashPut("pitem", it, { plan: st.plan, month: st.pmonth }); m.items = m.items.filter(x => x.id !== a); })]; }
@@ -964,6 +1098,7 @@ addEventListener("keydown", e => { if (e.key === "Escape") closeCtx(); });
 addEventListener("scroll", closeCtx, true);
 
 // ---------- BAŞLAT ----------
+setTimeout(runReminders, 5000);
 try { const bk = JSON.parse(localStorage.getItem("ajanda-yedekler") || "[]"), seen = new Set();
   const clean = bk.filter(b => { const k = b.date + (b.label || ""); if (seen.has(k)) return false; seen.add(k); return true; });
   if (clean.length !== bk.length) safeSet("ajanda-yedekler", JSON.stringify(clean)); } catch {}
