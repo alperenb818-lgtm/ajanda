@@ -59,11 +59,12 @@ function mergeObj(b, l, r, localWins) {
   }
   return out;
 }
+const pick3 = (b, l, r, lw) => J(l) === J(r) ? l : J(l) === J(b) ? r : J(r) === J(b) ? l : (lw ? l : r);
 function merge3(b, l, r) {
   b ||= {}; const lw = (l.updated || 0) >= (r.updated || 0), id = x => x.id, cn = x => norm(x.name);
   return { events: mergeKeyed(b.events, l.events, r.events, id, lw), debts: mergeKeyed(b.debts, l.debts, r.debts, id, lw), expenses: mergeKeyed(b.expenses, l.expenses, r.expenses, id, lw),
     pages: mergeKeyed(b.pages, l.pages, r.pages, id, lw), plans: mergeKeyed(b.plans, l.plans, r.plans, id, lw), quotes: mergeKeyed(b.quotes, l.quotes, r.quotes, id, lw), gear: mergeKeyed(b.gear, l.gear, r.gear, id, lw), clients: mergeKeyed(b.clients, l.clients, r.clients, cn, lw),
-    trash: mergeKeyed(b.trash, l.trash, r.trash, x => x.id, lw), notes: mergeObj(b.notes, l.notes, r.notes, lw), settings: mergeObj(b.settings, l.settings, r.settings, lw), vault: J(l.vault) === J(r.vault) ? l.vault : J(l.vault) === J(b.vault) ? r.vault : J(r.vault) === J(b.vault) ? l.vault : (lw ? l.vault : r.vault), updated: Math.max(l.updated || 0, r.updated || 0) };
+    trash: mergeKeyed(b.trash, l.trash, r.trash, x => x.id, lw), notes: mergeObj(b.notes, l.notes, r.notes, lw), settings: mergeObj(b.settings, l.settings, r.settings, lw), accounts: mergeKeyed(b.accounts, l.accounts, r.accounts, id, lw), accEnc: pick3(b.accEnc, l.accEnc, r.accEnc, lw), vault: pick3(b.vault, l.vault, r.vault, lw), vaultOld: pick3(b.vaultOld, l.vaultOld, r.vaultOld, lw), updated: Math.max(l.updated || 0, r.updated || 0) };
 }
 const strip = d => { const { updated, ...rest } = d; return J(rest); };
 let syncing = false, again = false;
@@ -82,7 +83,7 @@ async function pull() {
         if (!bk.some(x => x.date === today() && x.label)) { bk.unshift({ date: today(), label: "eşitleme öncesi", data: db }); safeSet("ajanda-yedekler", JSON.stringify(bk.slice(0, 35))); } } catch {}
       const vaultChanged = J(merged.vault) !== J(db.vault);
       db = Object.assign(db, merged); safeSet(KEY, JSON.stringify(db));
-      if (vaultChanged) await vaultReload();
+      await vaultReload();
       const a = document.activeElement; if (!(a && (a.isContentEditable || /INPUT|TEXTAREA|SELECT/.test(a.tagName)))) render();
     }
     if (strip(merged) !== strip(remote)) await gh("/gists/" + gid, { method: "PATCH", body: JSON.stringify({ files: { "ajanda-data.json": { content: JSON.stringify(db) } } }) });
@@ -435,7 +436,7 @@ function importData(inp) {
 
 // ---------- GÜNCELLEME UYARISI ----------
 // Her yayında hem APP_VER hem version.json aynı sayıya yükseltilir.
-const APP_VER = "31";
+const APP_VER = "34";
 async function checkUpdate() {
   try {
     const { v } = await (await fetch("version.json?t=" + Date.now(), { cache: "no-store" })).json();
@@ -825,10 +826,49 @@ async function deriveKey(pw, salt) {
   const base = await crypto.subtle.importKey("raw", new TextEncoder().encode(pw), "PBKDF2", false, ["deriveKey"]);
   return crypto.subtle.deriveKey({ name: "PBKDF2", salt, iterations: 310000, hash: "SHA-256" }, base, { name: "AES-GCM", length: 256 }, false, ["encrypt", "decrypt"]);
 }
+// ---------- HESAPLAR: Authenticator (TOTP) ile kilit + AES-GCM şifreleme ----------
+// Gizli anahtar (S) sadece cihazda (localStorage "ajanda-totp") durur, buluta gitmez. Veri S'ten türetilen anahtarla şifrelenip db.accEnc olarak eşitlenir.
+const TK = "ajanda-totp";
+const b32 = bytes => { const A = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567"; let bits = "", out = ""; bytes.forEach(b => bits += b.toString(2).padStart(8, "0")); for (let i = 0; i < bits.length; i += 5) out += A[parseInt(bits.slice(i, i + 5).padEnd(5, "0"), 2)]; return out; };
+async function accKey(S) { const raw = await crypto.subtle.digest("SHA-256", new TextEncoder().encode("ajanda-hesaplar:" + S.replace(/\s/g, "").toUpperCase())); return crypto.subtle.importKey("raw", raw, "AES-GCM", false, ["encrypt", "decrypt"]); }
+async function codeOk(S, code) { code = String(code).replace(/\D/g, ""); if (code.length !== 6) return false; for (const d of [-1, 0, 1]) if (await totp(S, Date.now() + d * 30000) === code) return true; return false; }
 async function vaultEncrypt(data) {
-  const iv = crypto.getRandomValues(new Uint8Array(12));
-  const ct = await crypto.subtle.encrypt({ name: "AES-GCM", iv }, vaultKey, new TextEncoder().encode(JSON.stringify(data)));
-  db.vault = { v: 1, salt: db.vault.salt, iv: b64(iv), ct: b64(ct), at: Date.now() }; save();
+  const iv = crypto.getRandomValues(new Uint8Array(12)), ct = await crypto.subtle.encrypt({ name: "AES-GCM", iv }, vaultKey, new TextEncoder().encode(JSON.stringify(data)));
+  db.accEnc = { v: 2, iv: b64(iv), ct: b64(ct), at: Date.now() }; db.accounts = []; vaultData = data; save();
+}
+async function accDecrypt(key) { const pt = await crypto.subtle.decrypt({ name: "AES-GCM", iv: ub64(db.accEnc.iv) }, key, ub64(db.accEnc.ct)); return JSON.parse(new TextDecoder().decode(pt)); }
+let failN = 0, failUntil = 0;
+async function accUnlock() {
+  if (Date.now() < failUntil) return vErr(`Çok fazla yanlış deneme. ${Math.ceil((failUntil - Date.now()) / 1000)} sn bekle.`);
+  const S = localStorage.getItem(TK), c = $("#vc").value;
+  if (!(await codeOk(S, c))) { if (++failN >= 5) { failUntil = Date.now() + 60000; failN = 0; } return vErr("Kod yanlış ya da süresi geçmiş."); }
+  failN = 0; try { vaultKey = await accKey(S); vaultData = await accDecrypt(vaultKey); vaultTouch(); render(); } catch { vaultKey = null; vErr("Bu cihazdaki anahtar bu kasaya ait değil. Kurulum anahtarını yeniden gir."); }
+}
+async function accSetupStart() { st.newS = b32(crypto.getRandomValues(new Uint8Array(20))); render(); }
+async function accSetupFinish() {
+  const S = st.newS; if (!(await codeOk(S, $("#vc").value))) return vErr("Kod yanlış. Authenticator'daki AJANDA kodunu gir.");
+  await pull(); if (db.accEnc) { st.newS = null; render(); return vErr("Hesaplar başka cihazda zaten kurulmuş. O cihazdaki kurulum anahtarıyla bağla."); }
+  localStorage.setItem(TK, S); vaultKey = await accKey(S); const start = (db.accounts || []).slice(); st.newS = null; st.showKey = true; await vaultEncrypt(start); vaultTouch();
+}
+async function accLink() {
+  const S = $("#vs").value.replace(/\s/g, "").toUpperCase();
+  if (!(await codeOk(S, $("#vc").value))) return vErr("Anahtar ya da kod yanlış.");
+  try { const k = await accKey(S); vaultData = await accDecrypt(k); vaultKey = k; localStorage.setItem(TK, S); vaultTouch(); render(); } catch { vErr("Bu anahtar bu kasaya ait değil."); }
+}
+function drawQR(S) { const el = $("#qr"); if (!el) return; const go = () => { el.innerHTML = ""; new QRCode(el, { text: `otpauth://totp/AJANDA:Hesaplar?secret=${S}&issuer=AJANDA`, width: 180, height: 180, colorDark: "#000", colorLight: "#fff" }); };
+  window.QRCode ? go() : loadScript("https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js").then(go).catch(() => el.textContent = "QR yüklenemedi, anahtarı elle gir."); }
+function accGate() {
+  const S = localStorage.getItem(TK), box = (t, body) => `<div class="top"><h1>🔐 Hesaplar</h1></div><div class="stat" style="max-width:460px"><b style="font-weight:600">${t}</b>${body}<div id="verr" class="danger" style="font-size:13px;min-height:18px;margin-top:6px"></div></div>`;
+  const codeIn = (fn, btn) => `<div class="f" style="margin-top:10px"><label>Authenticator'daki 6 haneli kod</label><input id="vc" inputmode="numeric" maxlength="7" autocomplete="one-time-code" placeholder="123 456" style="font-size:20px;letter-spacing:3px" onkeydown="if(event.key==='Enter')${fn}()"></div><button class="btn" onclick="${fn}()">${btn}</button>`;
+  if (!db.accEnc && st.newS) { setTimeout(() => { drawQR(st.newS); $("#vc")?.focus(); }, 30);
+    return box("Authenticator kurulumu", `<div class="l" style="margin:6px 0 10px;line-height:1.6">1. Telefonda <b>Google Authenticator</b>'ı aç, <b>+ → QR kodu tara</b>.<br>2. Aşağıdaki kodu okut. "AJANDA" adında yeni bir kod çıkacak.<br>3. O 6 haneli kodu aşağı yaz.</div>
+      <div id="qr" style="background:#fff;padding:10px;border-radius:10px;width:fit-content;margin:6px 0"></div>
+      <div class="l">QR okutamazsan elle gir: <code class="tok" style="display:inline-block;margin-top:4px;user-select:all">${st.newS.match(/.{1,4}/g).join(" ")}</code></div>${codeIn("accSetupFinish", "Kurulumu tamamla")}`); }
+  if (!db.accEnc) return box("Hesapları Authenticator ile koru", `<div class="l" style="margin:6px 0 12px;line-height:1.6">Hesap bilgileri şifrelenir, açmak için Google Authenticator'daki 6 haneli kod istenir. Şifre ezberlemene gerek yok.</div><button class="btn" onclick="accSetupStart()">Kurulumu başlat</button>`);
+  if (!S) { setTimeout(() => $("#vs")?.focus(), 30); return box("Bu cihazı bağla", `<div class="l" style="margin:6px 0 10px;line-height:1.6">Hesaplar başka cihazında kurulmuş. O cihazda Hesaplar'ı açıp <b>🔑 Kurulum anahtarı</b>'na bas, gördüğün anahtarı buraya yaz. Her cihazda bir kez yapılır.</div>
+      <div class="f"><label>Kurulum anahtarı</label><input id="vs" autocomplete="off" placeholder="ABCD EFGH …" style="text-transform:uppercase"></div>${codeIn("accLink", "Bağla")}`); }
+  setTimeout(() => $("#vc")?.focus(), 30);
+  return box("Hesaplar kilitli", codeIn("accUnlock", "Aç"));
 }
 function vaultTouch() { clearTimeout(vaultTimer); vaultTimer = setTimeout(vaultLock, 5 * 60 * 1000); }
 function vaultLock() { vaultKey = null; vaultData = null; showPw = {}; if (st.view === "hesap") render(); }
@@ -847,18 +887,35 @@ async function vaultUnlock() {
     vaultData = JSON.parse(new TextDecoder().decode(pt)); vaultTouch(); render();
   } catch { vaultKey = null; vErr("Ana şifre yanlış."); }
 }
+function vaultForgot() {
+  openModal(`<h2>Ana şifremi unuttum</h2>
+  <div class="l" style="margin-bottom:10px;line-height:1.6">Ana şifre hiçbir yerde saklanmadığı için kasa açılamaz. Yeni bir kasa açabilirsin:<br>• Eski kasa <b>silinmez</b>, kilitli olarak saklanır.<br>• Şifreyi ileride hatırlarsan içindeki hesapları yeni kasaya aktarırsın.<br>• Hatırlamazsan eski hesapları yeniden girmen gerekir.</div>
+  <div class="f"><label>Onaylamak için <b>YENİ KASA</b> yaz</label><input id="vf_ok" autocomplete="off"></div>
+  <div class="acts"><div></div><div class="row-c"><button class="btn2" onclick="closeModal()">Vazgeç</button><button class="btn" onclick="if(fv('vf_ok').toLocaleUpperCase('tr')!=='YENİ KASA')return $('#vf_ok').focus();db.vaultOld=db.vault;db.vault=null;vaultKey=null;vaultData=null;closeModal();save()">Yeni kasa aç</button></div></div>`);
+}
+async function vaultImportOld() {
+  askModal("Eski kasadan aktar", [["vo_pw", "Eski ana şifre", ""]], () => {
+    const pw = fv("vo_pw"), old = db.vault || db.vaultOld;
+    (async () => { try {
+      const k = await deriveKey(pw, ub64(old.salt)), pt = await crypto.subtle.decrypt({ name: "AES-GCM", iv: ub64(old.iv) }, k, ub64(old.ct));
+      const items = JSON.parse(new TextDecoder().decode(pt)), have = new Set(vaultData.map(x => x.id)); let n = 0;
+      items.forEach(x => { if (!have.has(x.id)) { vaultData.push(x); if (!x.kind) n++; } });
+      db.vaultOld = null; db.vault = null; await vaultEncrypt(vaultData); toast(n + " hesap eski kasadan aktarıldı");
+    } catch { alert("Eski ana şifre yanlış."); } })();
+  });
+  setTimeout(() => { const i = $("#vo_pw"); if (i) i.type = "password"; }, 0);
+}
 async function vaultReload() {
-  if (!vaultKey) return;
-  try { const pt = await crypto.subtle.decrypt({ name: "AES-GCM", iv: ub64(db.vault.iv) }, vaultKey, ub64(db.vault.ct)); vaultData = JSON.parse(new TextDecoder().decode(pt)); }
-  catch { vaultLock(); }
+  if (!vaultKey || !db.accEnc) return;
+  try { vaultData = await accDecrypt(vaultKey); } catch { vaultLock(); }
 }
 function vErr(m) { const e = $("#verr"); if (e) e.textContent = m; }
 // 2FA: TOTP kod üretici (RFC 6238)
-async function totp(secret) {
+async function totp(secret, ts = Date.now()) {
   const alpha = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567", clean = secret.replace(/[\s-]/g, "").toUpperCase().replace(/=+$/, "");
   let bits = ""; for (const c of clean) { const v = alpha.indexOf(c); if (v < 0) return "—"; bits += v.toString(2).padStart(5, "0"); }
   const key = new Uint8Array(bits.match(/.{8}/g).map(x => parseInt(x, 2)));
-  const ctr = new ArrayBuffer(8), dv = new DataView(ctr); dv.setUint32(4, Math.floor(Date.now() / 30000));
+  const ctr = new ArrayBuffer(8), dv = new DataView(ctr); dv.setUint32(4, Math.floor(ts / 30000));
   const k = await crypto.subtle.importKey("raw", key, { name: "HMAC", hash: "SHA-1" }, false, ["sign"]);
   const h = new Uint8Array(await crypto.subtle.sign("HMAC", k, ctr)), o = h[19] & 15;
   return String((((h[o] & 127) << 24) | (h[o + 1] << 16) | (h[o + 2] << 8) | h[o + 3]) % 1e6).padStart(6, "0");
@@ -866,13 +923,7 @@ async function totp(secret) {
 setInterval(async () => { if (!vaultData) return; for (const el of document.querySelectorAll("[data-totp]")) { const a = vaultData.find(x => x.id === el.dataset.totp); if (a) el.textContent = (await totp(a.totp)).replace(/(\d{3})/, "$1 "); } const t = document.querySelectorAll(".tsec"); t.forEach(x => x.textContent = 30 - Math.floor(Date.now() / 1000) % 30 + " sn"); }, 1000);
 function copyVal(id, f) { const a = vaultData.find(x => x.id === id); if (!a) return; const go = v => navigator.clipboard.writeText(v).then(() => toast("Kopyalandı")); f === "totp" ? totp(a.totp).then(go) : go(a[f] || ""); vaultTouch(); }
 function vHesap() {
-  if (!db.vault) return `<div class="top"><h1>🔐 Hesaplar</h1></div><div class="stat" style="max-width:460px"><b style="font-weight:600">Kasayı oluştur</b>
-    <div class="l" style="margin:6px 0 12px">Hesap bilgileri bir <b>ana şifre</b> ile şifrelenir. Ana şifre hiçbir yere kaydedilmez, buluta sadece şifreli hali gider. <b style="color:var(--red)">Ana şifreyi unutursan bu bilgiler geri getirilemez.</b></div>
-    <div class="f"><label>Ana şifre (en az 8 karakter)</label><input type="password" id="vp1" autocomplete="new-password"></div><div class="f"><label>Ana şifre tekrar</label><input type="password" id="vp2" autocomplete="new-password" onkeydown="if(event.key==='Enter')vaultCreate()"></div>
-    <div id="verr" class="danger" style="font-size:13px;min-height:18px"></div><button class="btn" onclick="vaultCreate()">Kasayı oluştur</button></div>`;
-  if (!vaultData) { setTimeout(() => $("#vp1")?.focus(), 30); return `<div class="top"><h1>🔐 Hesaplar</h1></div><div class="stat" style="max-width:400px"><b style="font-weight:600">Kasa kilitli</b>
-    <div class="f" style="margin-top:10px"><label>Ana şifre</label><input type="password" id="vp1" autocomplete="current-password" onkeydown="if(event.key==='Enter')vaultUnlock()"></div>
-    <div id="verr" class="danger" style="font-size:13px;min-height:18px"></div><button class="btn" onclick="vaultUnlock()">Kilidi aç</button></div>`; }
+  if (!db.accEnc || !vaultData) return accGate();
   vaultTouch();
   const accs = vaultData.filter(x => !x.kind), q = (st.vq || "").toLocaleLowerCase("tr");
   const bizNames = [...new Set([...vaultData.filter(x => x.kind === "biz").map(x => x.biz), ...accs.map(a => a.biz || "Diğer")])].sort((a, b) => a.localeCompare(b, "tr"))
@@ -884,7 +935,8 @@ function vHesap() {
     ${row(a, "user", "Kullanıcı adı")}${row(a, "email", "E-posta")}${row(a, "pass", "Şifre", true)}${row(a, "phone", "Telefon")}
     ${a.totp ? `<div class="vr"><span class="l">2FA kodu</span><span class="vv totp" data-totp="${a.id}">······</span><span class="sub tsec"></span><button class="ib" title="Kopyala" onclick="copyVal('${a.id}','totp')">⧉</button></div>` : ""}
     ${row(a, "backup", "Yedek kodlar", true)}${a.note ? `<div class="sub" style="margin-top:6px;white-space:pre-wrap">${esc(a.note)}</div>` : ""}</div>`;
-  return `<div class="top"><h1>🔐 Hesaplar</h1><div class="row-c"><button class="btn2" onclick="vaultLock()">🔒 Kilitle</button><button class="btn" onclick="addBiz()">+ İşletme ekle</button></div></div>
+  return `<div class="top"><h1>🔐 Hesaplar</h1><div class="row-c">${db.vaultOld || db.vault ? `<button class="btn2" onclick="vaultImportOld()" title="Şifresini hatırlarsan eski şifreli kasadaki hesapları aktar">↩ Eski kasadan aktar</button>` : ""}<button class="btn2" onclick="st.showKey=!st.showKey;render()">🔑 Kurulum anahtarı</button><button class="btn2" onclick="vaultLock()">🔒 Kilitle</button><button class="btn" onclick="addBiz()">+ İşletme ekle</button></div></div>
+  ${st.showKey ? `<div class="stat" style="margin-bottom:12px;border-color:var(--amb)"><b style="font-weight:600">🔑 Kurulum anahtarı</b><div class="l" style="margin:4px 0 8px">Telefonda Hesaplar'ı ilk açtığında bunu yaz. <b>Bir yere not et</b>: bütün cihazlarını kaybedersen hesaplara sadece bununla ulaşabilirsin.</div><code class="tok" style="display:block;user-select:all;font-size:15px;letter-spacing:1px">${(localStorage.getItem(TK) || "").match(/.{1,4}/g)?.join(" ")}</code></div>` : ""}
   <input placeholder="Ara: işletme, platform, kullanıcı adı…" value="${esc(st.vq || "")}" oninput="st.vq=this.value;clearTimeout(window.__vq);window.__vq=setTimeout(()=>{render();const i=document.querySelector('main input');i.focus();i.setSelectionRange(i.value.length,i.value.length)},250)" style="margin-bottom:14px">
   ${bizNames.map(n => { const list = accs.filter(a => (a.biz || "Diğer") === n), open = st.vopen[n] || q, qn = esc(n).replace(/'/g, "\\'");
     return `<div class="cp ${open ? "open" : ""}" ><div class="cph" data-ref="vbiz:${encodeURIComponent(n)}" onclick="st.vopen['${qn}']=!st.vopen['${qn}'];render()"><span class="av">${esc(n.split(/\s+/).map(w => w[0]).slice(0, 2).join("").toLocaleUpperCase("tr"))}</span>
@@ -912,7 +964,7 @@ function editAcc(id, biz) {
 }
 async function saveAcc(id) {
   const o = {}; ["biz", "platform", "user", "email", "pass", "phone", "totp", "backup", "note"].forEach(k => o[k] = $("#a_" + k).value.trim());
-  closeModal(); await pull(); if (!vaultData) return toast("Kasa kilitlendi, değişiklik kaydedilmedi");
+  closeModal(); await pull(); if (!vaultData) return toast("Kilitlendi, değişiklik kaydedilmedi");
   if (id && !vaultData.find(x => x.id === id)) id = "";
   if (id) Object.assign(vaultData.find(x => x.id === id), o); else vaultData.push({ id: uid(), ...o });
   await vaultEncrypt(vaultData); vaultTouch();
