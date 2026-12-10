@@ -37,10 +37,13 @@ async function findGist() {
 }
 // Üç yönlü birleştirme: base = son eşitlenen hal. Her kayıt ayrı birleşir; bir tarafta silinen diğerinde de silinir.
 const BASEK = "ajanda-base";
-const J = x => JSON.stringify(x ?? null);
+// Alan sırası farklı diye "değişti" sanmasın: karşılaştırma sıralı anahtarlarla yapılır
+const canon = x => Array.isArray(x) ? x.map(canon) : x && typeof x === "object" ? Object.fromEntries(Object.keys(x).sort().filter(k => x[k] !== undefined).map(k => [k, canon(x[k])])) : x;
+const J = x => JSON.stringify(canon(x ?? null));
+let localFirst = false; // iki cihaz sıra yüzünden sonsuz yüklemesin: eşitlikte bulutun sırası geçerli
 function mergeKeyed(b, l, r, key, localWins) {
   const toMap = a => new Map((a || []).map(x => [key(x), x])), B = toMap(b), L = toMap(l), R = toMap(r), out = [];
-  const order = [...L.keys(), ...[...R.keys()].filter(k => !L.has(k))];
+  const [F, G] = localFirst ? [L, R] : [R, L], order = [...F.keys(), ...[...G.keys()].filter(k => !F.has(k))];
   for (const k of order) {
     const inL = L.has(k), inR = R.has(k), inB = B.has(k);
     if (inL && inR) { const lv = L.get(k), rv = R.get(k); if (J(lv) === J(rv)) out.push(lv); else if (inB && J(lv) === J(B.get(k))) out.push(rv); else if (inB && J(rv) === J(B.get(k))) out.push(lv); else out.push(localWins ? lv : rv); }
@@ -61,12 +64,14 @@ function mergeObj(b, l, r, localWins) {
 }
 const pick3 = (b, l, r, lw) => J(l) === J(r) ? l : J(l) === J(b) ? r : J(r) === J(b) ? l : (lw ? l : r);
 function merge3(b, l, r) {
-  b ||= {}; const lw = (l.updated || 0) >= (r.updated || 0), id = x => x.id, cn = x => norm(x.name);
-  return { events: mergeKeyed(b.events, l.events, r.events, id, lw), debts: mergeKeyed(b.debts, l.debts, r.debts, id, lw), expenses: mergeKeyed(b.expenses, l.expenses, r.expenses, id, lw),
-    pages: mergeKeyed(b.pages, l.pages, r.pages, id, lw), plans: mergeKeyed(b.plans, l.plans, r.plans, id, lw), quotes: mergeKeyed(b.quotes, l.quotes, r.quotes, id, lw), gear: mergeKeyed(b.gear, l.gear, r.gear, id, lw), clients: mergeKeyed(b.clients, l.clients, r.clients, cn, lw),
+  b ||= {}; l = { ...b, ...l }; r = { ...b, ...r }; // eski sürüm cihazın bilmediği bölüm "silinmiş" sayılmasın
+  localFirst = (l.updated || 0) > (r.updated || 0);
+  const lw = (l.updated || 0) >= (r.updated || 0), id = x => x.id, cn = x => norm(x.name);
+  return { ...l, ...r, events: mergeKeyed(b.events, l.events, r.events, id, lw), debts: mergeKeyed(b.debts, l.debts, r.debts, id, lw), expenses: mergeKeyed(b.expenses, l.expenses, r.expenses, id, lw),
+    pages: mergeKeyed(b.pages, l.pages, r.pages, id, lw), plans: mergeKeyed(b.plans, l.plans, r.plans, id, lw), quotes: mergeKeyed(b.quotes, l.quotes, r.quotes, id, lw), gear: mergeKeyed(b.gear, l.gear, r.gear, id, lw), posts: mergeKeyed(b.posts, l.posts, r.posts, id, lw), clients: mergeKeyed(b.clients, l.clients, r.clients, cn, lw),
     trash: mergeKeyed(b.trash, l.trash, r.trash, x => x.id, lw), notes: mergeObj(b.notes, l.notes, r.notes, lw), settings: mergeObj(b.settings, l.settings, r.settings, lw), accounts: mergeKeyed(b.accounts, l.accounts, r.accounts, id, lw), accEnc: pick3(b.accEnc, l.accEnc, r.accEnc, lw), vault: pick3(b.vault, l.vault, r.vault, lw), vaultOld: pick3(b.vaultOld, l.vaultOld, r.vaultOld, lw), updated: Math.max(l.updated || 0, r.updated || 0) };
 }
-const strip = d => { const { updated, ...rest } = d; return J(rest); };
+const strip = d => { const { updated, ...rest } = d; for (const k in rest) { const v = rest[k]; if (v == null || (typeof v === "object" && !Object.keys(v).length)) delete rest[k]; } return J(rest); };
 let syncing = false, again = false;
 async function pull() {
   if (!sync.token) return;
@@ -122,7 +127,8 @@ const dateSet = () => { const s = new Set(db.events.filter(onCal).map(e => e.dat
 function render() {
   document.querySelectorAll("#nav button").forEach(b => b.classList.toggle("on", b.dataset.view === st.view));
   const m = $("#main");
-  m.innerHTML = ({ takvim: vTakvim, musteri: vMusteri, borc: vBorc, notlar: vNotlar, icerik: vIcerik, hesap: vHesap, teklif: vTeklif, ekipman: vEkipman, ayar: vAyar })[st.view]();
+  m.innerHTML = ({ takvim: vTakvim, musteri: vMusteri, borc: vBorc, notlar: vNotlar, icerik: vIcerik, hesap: vHesap, teklif: vTeklif, ekipman: vEkipman, paylasim: vPaylasim, ayar: vAyar })[st.view]();
+  postBadge();
   afterRender();
 }
 
@@ -209,10 +215,10 @@ function vMusteri() {
   const F = { hepsi: () => true, no: n => clientLeft(n) > 0, ok: n => clientLeft(n) <= 0 };
   const ord = (db.settings?.clientOrder || []);
   const names = clientNames().filter(F[st.musteriF]).sort((a, b) => { const ia = ord.indexOf(norm(a)), ib = ord.indexOf(norm(b)); return (ia < 0 ? 1e9 : ia) - (ib < 0 ? 1e9 : ib); });
-  return `<div class="top"><h1>Müşteriler</h1><button class="btn" onclick="editClient()">+ Müşteri ekle</button></div>
+  return `<div class="top"><h1>Gelecek ödemeler</h1><button class="btn" onclick="editClient()">+ Müşteri ekle</button></div>
   <div class="stats"><div class="stat"><div class="l">Toplam alacağım (bekleyen tahsilat)</div><div class="v" style="color:var(--amb)">${tl(bekleyen)}</div></div>
   </div>
-  <div class="filters">${[["hepsi", "Hepsi"], ["no", "Borcu olanlar"], ["ok", "Ödemesi tamam"]].map(([k, l]) => `<button class="chip ${st.musteriF === k ? "on" : ""}" onclick="st.musteriF='${k}';render()">${l}</button>`).join("")}</div>
+  <div class="filters">${[["hepsi", "Hepsi"], ["no", "Ödeme bekleyen"], ["ok", "Ödemesi tamam"]].map(([k, l]) => `<button class="chip ${st.musteriF === k ? "on" : ""}" onclick="st.musteriF='${k}';render()">${l}</button>`).join("")}</div>
   ${names.length ? `<div data-sortlist="clients">${names.map(clientPanel).join("")}</div>` : `<div class="empty">Abdullah, Bayramlar Koleji gibi müşterilerini ekle. Her birine tıklayıp yaptığın işleri içine eklersin.</div>`}`;
 }
 
@@ -281,15 +287,15 @@ function delClient(n) {
 }
 
 function vBorc() {
-  const tabs = `<div class="filters"><button class="chip ${st.borcTab === "borc" ? "on" : ""}" onclick="st.borcTab='borc';render()">Borçlar</button><button class="chip ${st.borcTab === "gider" ? "on" : ""}" onclick="st.borcTab='gider';render()">Giderler</button></div>`;
+  const tabs = `<div class="filters"><button class="chip ${st.borcTab === "borc" ? "on" : ""}" onclick="st.borcTab='borc';render()">Ödemeler</button><button class="chip ${st.borcTab === "gider" ? "on" : ""}" onclick="st.borcTab='gider';render()">Giderler</button></div>`;
   if (st.borcTab === "gider") return vGider(tabs);
   let total = 0, paid = 0;
   db.debts.forEach(d => d.inst.forEach(i => { total += +i.amount; if (i.paid) paid += +i.amount; }));
   const pct = total ? Math.round(paid / total * 100) : 0;
-  return `<div class="top"><h1>Borçlarım</h1><button class="btn" onclick="editDebt()">+ Borç ekle</button></div>${tabs}
-  <div class="stat" style="margin-bottom:16px"><div class="l">Toplam kalan borç</div><div class="v" style="color:var(--red);font-size:30px">${tl(total - paid)}</div>
+  return `<div class="top"><h1>Ödemeler</h1><button class="btn" onclick="editDebt()">+ Ödeme ekle</button></div>${tabs}
+  <div class="stat" style="margin-bottom:16px"><div class="l">Toplam kalan ödeme</div><div class="v" style="color:var(--red);font-size:30px">${tl(total - paid)}</div>
   <div class="prog"><div style="width:${pct}%"></div></div><div class="l">%${pct} ödendi · ${tl(paid)} / ${tl(total)}</div></div>
-  ${db.debts.length ? debtTable() : `<div class="empty">Henüz borç yok. Eklediğin taksitler takvimde de görünür.</div>`}`;
+  ${db.debts.length ? debtTable() : `<div class="empty">Henüz ödeme yok. Kredi, taksit ve borçlarını buraya ekle.</div>`}`;
 }
 
 // Notion tarzı tablo: satır = borç, sütun = ay
@@ -304,7 +310,7 @@ function debtTable() {
       return `<td class="${m === cur ? "cur" : ""}">${i ? `<span class="chk ${i.paid ? "on" : ""}" onclick="toggleInst('${d.id}','${i.id}')">${i.paid ? "✓" : ""}</span>` : ""}</td>`; }).join("");
     return `<tr data-sort="${d.id}" data-ref="debt:${d.id}"><td class="nm" onclick="editDebt('${d.id}')"><span class="grip">⋮⋮</span><b>${esc(d.name)}</b><span>Her ayın ${day}'i · ${tl(amt)}</span></td>${cells}<td class="tot">${left ? tl(left) : '<span style="color:var(--grn)">Bitti</span>'}</td></tr>`;
   }).join("");
-  return `<div class="tbl"><table><thead><tr><th class="nm">Borç</th>${head}<th class="tot">Kalan</th></tr></thead><tbody data-sortlist="debts">${rows}</tbody></table></div>`;
+  return `<div class="tbl"><table><thead><tr><th class="nm">Ödeme</th>${head}<th class="tot">Kalan</th></tr></thead><tbody data-sortlist="debts">${rows}</tbody></table></div>`;
 }
 
 function vGider(tabs) {
@@ -319,7 +325,7 @@ function vGider(tabs) {
 }
 
 function vAyar() {
-  return `<div class="top"><h1>Ayarlar</h1></div>${remindPanel()}${trashPanel()}${appearancePanel()}<div class="stat" style="margin-bottom:10px"><label class="row-c" style="cursor:pointer;justify-content:space-between"><span><b style="font-weight:600">Kredi taksitlerini takvimde göster</b><div class="l">Kapalıyken taksitler sadece Borçlar sayfasında görünür.</div></span><input type="checkbox" style="width:auto" ${db.settings?.showInst ? "checked" : ""} onchange="(db.settings ||= {}).showInst = this.checked; save()"></label></div><div class="stat" style="margin-bottom:10px"><b style="font-weight:600">PDF başlığı</b><div class="l" style="margin:4px 0 8px">Müşteriye gönderdiğin aylık dökümlerin üstünde görünecek ad.</div><input value="${esc(db.settings?.brand || "")}" placeholder="Alperen · Fotoğraf & Video" onchange="(db.settings ||= {}).brand = this.value.trim(); saveQuiet()"><div class="l" style="margin:10px 0 6px">İletişim / IBAN (teklif ve faturalarda en altta görünür)</div><textarea rows="3" placeholder="Tel: 05xx · mail@ornek.com&#10;IBAN: TR..." onchange="(db.settings ||= {}).contact = this.value.trim(); saveQuiet()">${esc(db.settings?.contact || "")}</textarea></div>
+  return `<div class="top"><h1>Ayarlar</h1></div>${remindPanel()}${trashPanel()}${appearancePanel()}<div class="stat" style="margin-bottom:10px"><label class="row-c" style="cursor:pointer;justify-content:space-between"><span><b style="font-weight:600">Kredi taksitlerini takvimde göster</b><div class="l">Kapalıyken taksitler sadece Ödemeler sayfasında görünür.</div></span><input type="checkbox" style="width:auto" ${db.settings?.showInst ? "checked" : ""} onchange="(db.settings ||= {}).showInst = this.checked; save()"></label></div><div class="stat" style="margin-bottom:10px"><b style="font-weight:600">PDF başlığı</b><div class="l" style="margin:4px 0 8px">Müşteriye gönderdiğin aylık dökümlerin üstünde görünecek ad.</div><input value="${esc(db.settings?.brand || "")}" placeholder="Alperen · Fotoğraf & Video" onchange="(db.settings ||= {}).brand = this.value.trim(); saveQuiet()"><div class="l" style="margin:10px 0 6px">İletişim / IBAN (teklif ve faturalarda en altta görünür)</div><textarea rows="3" placeholder="Tel: 05xx · mail@ornek.com&#10;IBAN: TR..." onchange="(db.settings ||= {}).contact = this.value.trim(); saveQuiet()">${esc(db.settings?.contact || "")}</textarea></div>
   <div class="stat" style="margin-bottom:10px"><b style="font-weight:600">Telefon ↔ Mac eşitleme</b>
   ${sync.token ? `<div class="l" style="margin:4px 0 10px">Açık. Durum: <span id="syncst">${syncMsg || "—"}</span></div><div class="row-c"><button class="btn" onclick="pull()">Şimdi eşitle</button><button class="btn2 danger" onclick="disconnectSync()">Kapat</button></div>`
     : `<div class="l" style="margin:4px 0 10px">GitHub'da sadece "gist" izni olan bir anahtar (token) oluştur ve buraya yapıştır. Her cihazda bir kez yapılır.</div>
@@ -382,8 +388,8 @@ function delEvent(id) { if (confirm("Bu kayıt silinsin mi?")) { trashPut("event
 
 function editDebt(id) {
   const d = id ? db.debts.find(x => x.id === id) : null;
-  openModal(`<h2>${d ? "Borcu düzenle" : "Yeni borç"}</h2>
-  <div class="f"><label>Borç adı</label><input id="d_name" value="${esc(d?.name)}" placeholder="Kamera kredisi"></div>
+  openModal(`<h2>${d ? "Ödemeyi düzenle" : "Yeni ödeme"}</h2>
+  <div class="f"><label>Ödeme adı</label><input id="d_name" value="${esc(d?.name)}" placeholder="Kamera kredisi"></div>
   ${d ? `<div class="l" style="color:var(--mu);font-size:13px">Taksitleri listeden işaretleyebilirsin.</div>` : `
   <div class="f2"><div class="f"><label>Toplam tutar (₺)</label><input type="number" inputmode="decimal" id="d_total"></div><div class="f"><label>Taksit sayısı</label><input type="number" id="d_n" value="1" min="1"></div></div>
   <div class="f"><label>İlk ödeme tarihi</label><input type="date" id="d_date" value="${today()}"></div>
@@ -391,7 +397,7 @@ function editDebt(id) {
   <div class="acts"><div>${d ? `<button class="btn2 danger" onclick="delDebt('${d.id}')">Sil</button>` : ""}</div><div class="row-c"><button class="btn2" onclick="closeModal()">Vazgeç</button><button class="btn" onclick="saveDebt('${id || ""}')">Kaydet</button></div></div>`);
 }
 function saveDebt(id) {
-  const name = fv("d_name") || "Borç";
+  const name = fv("d_name") || "Ödeme";
   if (id) { db.debts.find(x => x.id === id).name = name; closeModal(); return save(); }
   const total = +fv("d_total"), n = Math.max(1, +fv("d_n") || 1), pd = +fv("d_paid") || 0, start = parse(fv("d_date") || today());
   if (!total) return alert("Toplam tutarı gir.");
@@ -402,7 +408,7 @@ function saveDebt(id) {
   }
   db.debts.push({ id: uid(), name, inst }); closeModal(); save();
 }
-function delDebt(id) { if (confirm("Bu borç ve tüm taksitleri silinsin mi?")) { trashPut("debt", db.debts.find(x => x.id === id)); db.debts = db.debts.filter(x => x.id !== id); closeModal(); save(); } }
+function delDebt(id) { if (confirm("Bu ödeme ve tüm taksitleri silinsin mi?")) { trashPut("debt", db.debts.find(x => x.id === id)); db.debts = db.debts.filter(x => x.id !== id); closeModal(); save(); } }
 
 function editExp(id) {
   const x = id ? db.expenses.find(e => e.id === id) : { date: today() };
@@ -436,7 +442,7 @@ function importData(inp) {
 
 // ---------- GÜNCELLEME UYARISI ----------
 // Her yayında hem APP_VER hem version.json aynı sayıya yükseltilir.
-const APP_VER = "34";
+const APP_VER = "35";
 async function checkUpdate() {
   try {
     const { v } = await (await fetch("version.json?t=" + Date.now(), { cache: "no-store" })).json();
@@ -634,13 +640,13 @@ const clientLeft = n => Math.max(0, clientJobs(n).reduce((s, e) => s + remaining
 function paymentsBox(n) {
   const c = (db.clients || []).find(x => norm(x.name) === norm(n)), ps = [...(c?.payments || [])].sort((a, b) => a.date.localeCompare(b.date)), q = esc(n).replace(/'/g, "\\'");
   const open = clientJobs(n).reduce((s, e) => s + remaining(e), 0);
-  return `<div class="pays"><div class="mgh"><b>Ödemeler</b><span class="sub">${ps.length ? `${tl(clientPaid(n))} alındı · ödenmemiş işler ${tl(open)} → <b style="color:var(--red)">kalan ${tl(clientLeft(n))}</b>` : "İşe bağlı olmayan toplu ödemeleri buraya gir"}</span>
-    <button class="btn2 pdfb" onclick="event.stopPropagation();editPayment('${q}')">+ Ödeme ekle</button></div>
+  return `<div class="pays"><div class="mgh"><b>Alınan ödemeler</b><span class="sub">${ps.length ? `${tl(clientPaid(n))} alındı · ödenmemiş işler ${tl(open)} → <b style="color:var(--red)">kalan ${tl(clientLeft(n))}</b>` : "İşe bağlı olmayan toplu ödemeleri buraya gir"}</span>
+    <button class="btn2 pdfb" onclick="event.stopPropagation();editPayment('${q}')">+ Alınan ödeme</button></div>
     ${ps.map(p => { const d = parse(p.date); return `<div class="job" data-ref="pay:${encodeURIComponent(n)}:${p.id}" onclick="editPayment('${q}','${p.id}')"><div class="bd"><div style="color:var(--grn)">+ ${tl(p.amount)}</div><div class="sub">${d.getDate()} ${AYLAR[d.getMonth()]} ${d.getFullYear()}${p.note ? " · " + esc(p.note) : ""}</div></div></div>`; }).join("")}</div>`;
 }
 function editPayment(n, id) {
   const c = clientObj(n), p = id ? c.payments.find(x => x.id === id) : { date: today(), amount: "", note: "" }, q = esc(n).replace(/'/g, "\\'");
-  openModal(`<h2>${id ? "Ödemeyi düzenle" : "Ödeme ekle"}</h2><div class="sub" style="margin:-8px 0 12px">${esc(n)}</div>
+  openModal(`<h2>${id ? "Alınan ödemeyi düzenle" : "Alınan ödeme ekle"}</h2><div class="sub" style="margin:-8px 0 12px">${esc(n)}</div>
   <div class="f2"><div class="f"><label>Tutar (₺)</label><input type="number" inputmode="decimal" id="p_amt" value="${p.amount}"></div><div class="f"><label>Tarih</label><input type="date" id="p_date" value="${p.date}"></div></div>
   <div class="f"><label>Not</label><input id="p_note" value="${esc(p.note)}" placeholder="Nakit, havale…"></div>
   <div class="acts"><div>${id ? `<button class="btn2 danger" onclick="delPayment('${q}','${id}')">Sil</button>` : ""}</div><div class="row-c"><button class="btn2" onclick="closeModal()">Vazgeç</button><button class="btn" onclick="savePayment('${q}','${id || ""}')">Kaydet</button></div></div>`);
@@ -655,13 +661,13 @@ function savePayment(n, id) {
 function delPayment(n, id) { if (!confirm("Bu ödeme silinsin mi?")) return; const c = clientObj(n); trashPut("payment", c.payments.find(x => x.id === id), { client: n }); c.payments = c.payments.filter(x => x.id !== id); closeModal(); save(); }
 
 // ---------- ÇÖP KUTUSU (3 gün) ----------
-const TRASH_DAYS = 3, TT = { quote: "Teklif/fatura", gear: "Ekipman", plan: "İçerik planı", pmonth: "Plan ayı", pitem: "İçerik", event: "İş", debt: "Borç", expense: "Gider", page: "Not sayfası", block: "Not satırı", client: "Müşteri", payment: "Ödeme" };
+const TRASH_DAYS = 3, TT = { quote: "Teklif/fatura", gear: "Ekipman", plan: "İçerik planı", pmonth: "Plan ayı", pitem: "İçerik", event: "İş", post: "Paylaşım listesi", postitem: "İçerik", debt: "Ödeme", expense: "Gider", page: "Not sayfası", block: "Not satırı", client: "Müşteri", payment: "Alınan ödeme" };
 function trashPut(type, item, meta = {}) {
   if (!item) return;
   db.trash ||= []; const t = { id: uid(), type, at: Date.now(), item: JSON.parse(JSON.stringify(item)), meta };
   db.trash.unshift(t); toast(`${TT[type]} silindi`, () => restoreTrash(t.id));
 }
-const trashLabel = t => { const i = t.item; return i.title || i.name || (i.amount ? tl(i.amount) : "") || (i.text || "").slice(0, 40) || "Adsız"; };
+const trashLabel = t => { const i = t.item; return i.title || i.biz || i.client || i.name || (i.amount ? tl(i.amount) : "") || (i.text || "").slice(0, 40) || "Adsız"; };
 function purgeTrash() { const lim = Date.now() - TRASH_DAYS * 864e5, n = (db.trash || []).length; db.trash = (db.trash || []).filter(t => t.at > lim); if (db.trash.length !== n) saveQuiet(); }
 function restoreTrash(id) {
   const t = (db.trash || []).find(x => x.id === id); if (!t) return;
@@ -675,6 +681,8 @@ function restoreTrash(id) {
   else if (t.type === "plan") (db.plans ||= []).push(it);
   else if (t.type === "quote") (db.quotes ||= []).push(it);
   else if (t.type === "gear") (db.gear ||= []).push(it);
+  else if (t.type === "post") (db.posts ||= []).push({ ...it, last: Date.now() });
+  else if (t.type === "postitem") { const p = (db.posts || []).find(x => x.id === m.post); if (p) p.items.push(it); }
   else if (t.type === "pmonth") { const p = (db.plans || []).find(x => x.id === m.plan); if (p) p.months.push(it); }
   else if (t.type === "pitem") { const mo = (db.plans || []).find(x => x.id === m.plan)?.months.find(x => x.id === m.month); if (mo) mo.items.push(it); }
   else if (t.type === "payment") { const c = clientObj(m.client); (c.payments ||= []).push(it); }
@@ -1070,12 +1078,12 @@ function gearPdf() {
 const NTFY = "https://ntfy.sh";
 function remindPanel() {
   const n = db.settings?.ntfy;
-  return `<div class="stat" style="margin-bottom:10px"><b style="font-weight:600">🔔 Çekim hatırlatıcısı</b>
-  ${n ? `<div class="l" style="margin:4px 0 8px">Takvimdeki çekimler için telefonuna bildirim gelir: <b>1 gün önce</b> ve <b>2 saat önce</b>. Saati girilmemiş çekimler 09:00 sayılır.</div>
+  return `<div class="stat" style="margin-bottom:10px"><b style="font-weight:600">🔔 Telefon bildirimleri</b>
+  ${n ? `<div class="l" style="margin:4px 0 8px">Takvimdeki çekimlerden <b>1 gün</b> ve <b>2 saat önce</b>, paylaşımda <b>içerik azalınca</b> bildirim gelir. Saati girilmemiş çekimler 09:00 sayılır.</div>
     <div class="l">Telefonunda <b>ntfy</b> uygulamasında abone olacağın kanal:</div>
     <div class="row-c" style="margin:6px 0 10px"><code class="tok">${esc(n)}</code><button class="btn2" onclick="navigator.clipboard.writeText('${esc(n)}').then(()=>toast('Kopyalandı'))">⧉ Kopyala</button></div>
     <div class="row-c"><button class="btn" onclick="testNtfy()">Deneme bildirimi gönder</button><button class="btn2 danger" onclick="if(confirm('Hatırlatıcı kapatılsın mı?')){db.settings.ntfy='';save()}">Kapat</button></div>`
-  : `<div class="l" style="margin:4px 0 10px">Ücretsiz <b>ntfy</b> uygulamasıyla çekimden 1 gün ve 2 saat önce telefonuna bildirim gelir.</div><button class="btn" onclick="(db.settings ||= {}).ntfy='ajanda-'+crypto.randomUUID().replace(/-/g,'').slice(0,20);save()">Hatırlatıcıyı aç</button>`}</div>`;
+  : `<div class="l" style="margin:4px 0 10px">Ücretsiz <b>ntfy</b> uygulamasıyla çekimlerden önce ve paylaşılacak içerik azalınca telefonuna bildirim gelir.</div><button class="btn" onclick="(db.settings ||= {}).ntfy='ajanda-'+crypto.randomUUID().replace(/-/g,'').slice(0,20);save()">Hatırlatıcıyı aç</button>`}</div>`;
 }
 async function ntfySend(body) { const r = await fetch(NTFY + "/", { method: "POST", body: JSON.stringify({ topic: db.settings.ntfy, ...body }) }); if (!r.ok) throw new Error(r.status); }
 async function testNtfy() { try { await ntfySend({ title: "AJANDA", message: "Bildirimler çalışıyor ✓", tags: ["white_check_mark"] }); toast("Gönderildi, telefonuna bakın"); } catch { alert("Gönderilemedi. İnternet bağlantını kontrol et."); } }
@@ -1092,14 +1100,109 @@ async function runReminders() {
       want[`aj${e.id.replace(/[^a-z0-9]/gi, "")}${off === 864e5 ? "g" : "s"}`] = { at, title: `${label}: ${e.title}`, message: [e.time ? "Saat " + e.time : "Saat girilmemiş", e.place, e.client].filter(Boolean).join(" · ") };
     }
   }
+  for (const rec of db.posts || []) {
+    const n = rec.items.filter(i => i.ready).length; if (rec.off) continue;
+    nextSlots(rec, n).forEach((ts, k) => { const rem = n - k - 1; if (rem > (rec.warn ?? 3) || ts < now + 60000 || ts > now + 71 * 36e5) return;
+      want[`ps${rec.id.replace(/[^a-z0-9]/gi, "")}${Math.round(ts / 6e4).toString(36)}`] = { at: ts, tag: "warning", title: rem ? `${rec.biz}: ${rem} içerik kaldı` : `${rec.biz}: içerik bitti`, message: rem ? "Yeni çekimi planlama zamanı." : "Paylaşılacak hazır içerik kalmadı." }; });
+  }
   try {
     for (const [seq, w] of Object.entries(want)) { const sig = w.at + w.title + w.message; if (local[seq] === sig) continue;
-      await ntfySend({ title: w.title, message: w.message, tags: ["camera"], priority: 4, delay: String(Math.floor(w.at / 1000)), sequence_id: seq }); local[seq] = sig; }
-    for (const seq of Object.keys(local)) if (!want[seq]) { await fetch(`${NTFY}/${topic}/${seq}`, { method: "DELETE" }).catch(() => {}); delete local[seq]; }
+      await ntfySend({ title: w.title, message: w.message, tags: [w.tag || "camera"], priority: 4, delay: String(Math.floor(w.at / 1000)), sequence_id: seq }); local[seq] = sig; }
+    for (const seq of Object.keys(local)) if (!want[seq]) { const at = +String(local[seq]).slice(0, 13); if (at > now && at < now + 120000) continue; if (at > now) await fetch(`${NTFY}/${topic}/${seq}`, { method: "DELETE" }).catch(() => {}); delete local[seq]; }
     localStorage.setItem("ajanda-hatirlatma", JSON.stringify(local));
   } catch {}
 }
 setInterval(runReminders, 30 * 60 * 1000);
+
+// ---------- PAYLAŞIM TAKİBİ ----------
+// db.posts: [{ id, biz, items:[{id,title,ready}], done:[{id,title,at}], days:{"1":["18:00"]}, warn, last, seq, off }]  (gün: 0=Pazar … 6=Cumartesi)
+// Paylaşım saati geçince sıradaki "edit bitti" içerik listeden düşer, "Paylaşılanlar"a geçer. Uygulama kendisi paylaşım yapmaz.
+const GSIRA = [1, 2, 3, 4, 5, 6, 0], postRec = id => (db.posts || []).find(p => p.id === id);
+const readyN = p => p.items.filter(i => i.ready).length, postLow = p => !p.off && readyN(p) <= (p.warn ?? 3);
+const hasDays = p => Object.values(p.days || {}).some(t => t.length);
+function slotsBetween(p, from, to, max = 400) {
+  const out = []; if (!hasDays(p)) return out;
+  const d = new Date(from); d.setHours(0, 0, 0, 0);
+  for (let i = 0; i < 800 && d.getTime() <= to && out.length < max; i++, d.setDate(d.getDate() + 1))
+    for (const t of [...(p.days[d.getDay()] || [])].sort()) { const [h, m] = t.split(":").map(Number), x = new Date(d); x.setHours(h, m, 0, 0); const ts = x.getTime(); if (ts > from && ts <= to) out.push(ts); }
+  return out.slice(0, max);
+}
+const nextSlots = (p, n) => n > 0 && !p.off ? slotsBetween(p, Date.now(), Date.now() + 730 * 864e5, n) : [];
+const slotTxt = ts => { const d = new Date(ts); return `${d.getDate()} ${AYLAR[d.getMonth()].slice(0, 3)} ${GUN_UZUN[d.getDay()]} ${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`; };
+function runPosts() {
+  let ch = false; const now = Date.now();
+  for (const p of db.posts || []) {
+    if (p.off || !p.last) continue;
+    for (const ts of slotsBetween(p, p.last, now)) {
+      const i = p.items.findIndex(x => x.ready);
+      if (i >= 0) { const [it] = p.items.splice(i, 1); p.done = [{ id: it.id, title: it.title, at: ts }, ...(p.done || [])].slice(0, 30); }
+      p.last = ts; ch = true;
+    }
+  }
+  if (!ch) return;
+  safeSet(KEY, JSON.stringify(db)); schedulePush(); scheduleReminders(); // db.updated bilerek değişmez: eski kalmış cihaz yeni düzenlemeleri ezmesin
+  if (st.view === "paylasim" && $("#modal").classList.contains("hidden")) render(); else postBadge();
+}
+function postBadge() { const b = document.querySelector('#nav [data-view="paylasim"]'), n = (db.posts || []).filter(postLow).length; if (b) n ? b.dataset.badge = n : delete b.dataset.badge; }
+function vPaylasim() {
+  const list = db.posts || []; st.popen ||= {};
+  return `<div class="top"><h1>Paylaşım takibi</h1><button class="btn" onclick="editPost()">+ İşletme ekle</button></div>
+  ${list.length && !db.settings?.ntfy ? `<div class="stat" style="margin-bottom:12px"><div class="row-c" style="justify-content:space-between;flex-wrap:wrap"><span class="l">İçerik azalınca telefonuna bildirim gelmesi için bildirimleri aç.</span><button class="btn2" onclick="st.view='ayar';render()">Ayarlara git</button></div></div>` : ""}
+  ${list.map(postCard).join("") || `<div class="empty">İşletmeyi ekle, kaç içerik çektiğini ve haftanın hangi günleri paylaştığını gir. Paylaşım saati geldikçe içerikler kendiliğinden düşer.</div>`}`;
+}
+function postCard(p) {
+  const n = readyN(p), w = p.items.length - n, sl = nextSlots(p, n), open = st.popen[p.id], ini = p.biz.split(/\s+/).map(x => x[0]).slice(0, 2).join("").toLocaleUpperCase("tr"); let k = 0;
+  const days = GSIRA.filter(g => p.days?.[g]?.length).map(g => `${GUNLER[(g + 6) % 7]} ${p.days[g].join(", ")}`).join(" · ");
+  return `<div class="cp ${open ? "open" : ""}"><div class="cph" data-ref="pst:${p.id}" onclick="st.popen['${p.id}']=!st.popen['${p.id}'];render()"><span class="av">${esc(ini)}</span>
+    <div class="bd"><b>${esc(p.biz)}</b><div class="sub">${p.off ? "Duraklatıldı" : !hasDays(p) ? "Paylaşım günü seçilmedi" : sl.length ? "Sıradaki: " + slotTxt(sl[0]) : "Paylaşılacak hazır içerik yok"}${w ? ` · ${w} edit bekliyor` : ""}</div></div>
+    <span class="pill ${p.off ? "p-kap" : postLow(p) ? "p-no" : "p-ok"}">${n} hazır</span><span class="cv">›</span></div>
+   ${open ? `<div class="cpb"><div class="sub" style="padding:10px 0">🗓 ${days || "Gün seçilmedi"}${sl.length ? `<br>Hazır içerikler <b>${slotTxt(sl.at(-1))}</b> tarihine kadar yeter.` : ""}<br>🔔 ${p.warn ?? 3} içerik kalınca bildirim</div>
+    <div class="sub" style="margin-bottom:8px">Editi biten içeriği işaretle. Paylaşım saati gelince sıradaki kendiliğinden düşer.</div>
+    <div data-sortlist="posts">${p.items.map(it => { const ts = it.ready ? sl[k++] : 0; return `<div class="pit" data-sort="${it.id}" data-ref="psi:${p.id}:${it.id}"><span class="grip">⋮⋮</span><span class="chk ${it.ready ? "on" : ""}" onclick="togglePostItem('${p.id}','${it.id}')">${it.ready ? "✓" : ""}</span><div class="bd" onclick="togglePostItem('${p.id}','${it.id}')"><div>${esc(it.title)}</div><div class="sub">${it.ready ? (ts ? slotTxt(ts) : "Hazır") : "Edit bekliyor"}</div></div></div>`; }).join("") || `<div class="empty">Listede içerik yok.</div>`}</div>
+    <div class="row-c" style="margin-top:10px;flex-wrap:wrap"><button class="btn2" onclick="addPostItems('${p.id}')">+ İçerik ekle</button>${w ? `<button class="btn2" onclick="allReady('${p.id}')">✓ Hepsinin editi bitti</button>` : ""}<button class="btn2" onclick="editPost('${p.id}')">🗓 Günler ve ayarlar</button><button class="btn2" onclick="pausePost('${p.id}')">${p.off ? "▶ Devam ettir" : "⏸ Duraklat"}</button></div>
+    ${(p.done || []).length ? `<div class="mgh" style="margin-top:14px"><b>Paylaşılanlar</b></div>${p.done.slice(0, 8).map(d => `<div class="job"><div class="bd"><div style="color:var(--mu);text-decoration:line-through">${esc(d.title)}</div><div class="sub">${slotTxt(d.at)}</div></div><button class="btn2" onclick="undoPost('${p.id}','${d.id}')">Geri al</button></div>`).join("")}` : ""}</div>` : ""}</div>`;
+}
+function togglePostItem(pid, id) { const it = postRec(pid)?.items.find(x => x.id === id); if (!it) return; it.ready = !it.ready; save(); }
+function allReady(pid) { postRec(pid).items.forEach(i => i.ready = true); save(); }
+function undoPost(pid, id) { const p = postRec(pid), d = p.done.find(x => x.id === id); if (!d) return; p.done = p.done.filter(x => x !== d); p.items.unshift({ id: uid(), title: d.title, ready: true }); save(); }
+function pausePost(pid) { runPosts(); const p = postRec(pid); p.off = !p.off; p.last = Date.now(); save(); }
+function pushItems(p, n, titles, ready) { titles.forEach(t => p.items.push({ id: uid(), title: t, ready })); for (let i = titles.length; i < n; i++) p.items.push({ id: uid(), title: "İçerik " + (p.seq = (p.seq || 0) + 1), ready }); }
+function addPostItems(pid) {
+  openModal(`<h2>İçerik ekle</h2><div class="f"><label>Kaç içerik çektin?</label><input type="number" id="pa_n" min="1" max="200" inputmode="numeric" placeholder="12"></div>
+  <div class="f"><label>Başlıklar (isteğe bağlı, her satıra bir tane)</label><textarea id="pa_t" rows="4"></textarea></div>
+  <label class="row-c" style="cursor:pointer;font-size:13.5px"><input type="checkbox" id="pa_r" style="width:auto"> Hepsinin editi bitti</label>
+  <div class="acts"><div></div><div class="row-c"><button class="btn2" onclick="closeModal()">Vazgeç</button><button class="btn" onclick="savePostItems('${pid}')">Ekle</button></div></div>`);
+}
+function savePostItems(pid) {
+  const ti = fv("pa_t").split("\n").map(x => x.trim()).filter(Boolean), n = Math.min(200, Math.max(+fv("pa_n") || 0, ti.length)); if (!n) return $("#pa_n").focus();
+  pushItems(postRec(pid), n, ti, $("#pa_r").checked); st.popen[pid] = true; closeModal(); save();
+}
+function editPost(id) { const p = id ? postRec(id) : null; st.pd = { id: id || "", biz: p?.biz || "", n: "", ready: false, warn: p?.warn ?? 3, time: "18:00", days: JSON.parse(JSON.stringify(p?.days || {})) }; drawPost(); }
+function drawPost() {
+  const d = st.pd, sc = $("#sheet").scrollTop;
+  openModal(`<h2>${d.id ? "Günler ve ayarlar" : "Yeni paylaşım takibi"}</h2>
+  <div class="f"><label>İşletme</label><input list="pbl" value="${esc(d.biz)}" onchange="st.pd.biz=this.value.trim()" placeholder="Ak Çarşı"><datalist id="pbl">${clientNames().map(n => `<option value="${esc(n)}">`).join("")}</datalist></div>
+  ${d.id ? "" : `<div class="f"><label>Kaç içerik çektin?</label><input type="number" min="0" max="200" inputmode="numeric" value="${d.n}" onchange="st.pd.n=this.value" placeholder="12"></div><label class="row-c" style="margin:-2px 0 12px;cursor:pointer;font-size:13.5px"><input type="checkbox" style="width:auto" ${d.ready ? "checked" : ""} onchange="st.pd.ready=this.checked"> Hepsinin editi bitti</label>`}
+  <div class="f"><label>Her hafta hangi günler paylaşılıyor?</label><div class="dayp">${GSIRA.map(g => `<button class="chip ${d.days[g]?.length ? "on" : ""}" onclick="postDay(${g})">${GUNLER[(g + 6) % 7]}</button>`).join("")}</div></div>
+  ${GSIRA.filter(g => d.days[g]?.length).map(g => `<div class="dayr"><span>${GUN_UZUN[g]}</span><div>${d.days[g].map((t, i) => `<span class="dayt"><input type="time" value="${t}" onchange="if(this.value)st.pd.days[${g}][${i}]=st.pd.time=this.value">${d.days[g].length > 1 ? `<button class="ib danger" title="Saati kaldır" onclick="st.pd.days[${g}].splice(${i},1);drawPost()">✕</button>` : ""}</span>`).join("")}<button class="btn2" title="Aynı güne saat ekle" onclick="st.pd.days[${g}].push('12:00');drawPost()">+ saat</button></div></div>`).join("")}
+  ${GSIRA.filter(g => d.days[g]?.length).length > 1 ? `<button class="btn2" style="margin:4px 0 10px" onclick="postSameTime()">Bütün günleri aynı saat yap</button>` : ""}
+  <div class="f"><label>Kaç içerik kalınca bildirim gelsin?</label><input type="number" min="0" max="50" inputmode="numeric" value="${d.warn}" onchange="st.pd.warn=Math.max(0,+this.value||0)"></div>
+  <div class="acts"><div>${d.id ? `<button class="btn2 danger" onclick="closeModal();ctxItems('pst:${d.id}').at(-1)[1]()">Sil</button>` : ""}</div><div class="row-c"><button class="btn2" onclick="closeModal()">Vazgeç</button><button class="btn" onclick="savePost()">Kaydet</button></div></div>`);
+  $("#sheet").scrollTop = sc;
+}
+function postDay(g) { const d = st.pd.days; if (d[g]?.length) delete d[g]; else d[g] = [st.pd.time]; drawPost(); }
+function postSameTime() { const d = st.pd.days, k = GSIRA.filter(g => d[g]?.length); k.forEach(g => d[g] = [...d[k[0]]]); drawPost(); }
+function savePost() {
+  document.activeElement?.blur?.(); const d = st.pd; if (!d.biz) return alert("İşletme adını yaz.");
+  Object.keys(d.days).forEach(g => d.days[g] = [...new Set(d.days[g])].sort());
+  if (!Object.keys(d.days).length) return alert("En az bir paylaşım günü seç.");
+  runPosts(); db.posts ||= []; let p = d.id && postRec(d.id);
+  if (!p) { p = { id: uid(), biz: d.biz, items: [], done: [], seq: 0 }; db.posts.push(p); pushItems(p, Math.min(200, +d.n || 0), [], d.ready); }
+  p.biz = d.biz; p.days = d.days; p.warn = d.warn; p.last = Date.now(); (st.popen ||= {})[p.id] = true; closeModal(); save();
+}
+SORT_DONE.posts = ids => { const p = (db.posts || []).find(x => x.items.some(i => i.id === ids[0])); if (!p) return; p.items = ids.map(id => p.items.find(i => i.id === id)); save(); };
+setInterval(runPosts, 20000);
+document.addEventListener("visibilitychange", () => { if (!document.hidden) setTimeout(runPosts, 3000); });
 
 // ---------- SAĞ TIK MENÜSÜ (telefonda basılı tut) ----------
 const refOf = x => x.t === "ev" ? "ev:" + x.o.id : x.t === "inst" ? "inst:" + x.d.id + ":" + x.o.id : "exp:" + x.o.id;
@@ -1110,10 +1213,12 @@ function ctxItems(ref) {
   if (t === "acc") return vaultData ? [["✎ Düzenle", () => editAcc(a)], ["🗑 Sil", () => delAcc(a), "danger"]] : [];
   if (t === "q") { const x = (db.quotes || []).find(y => y.id === a); if (!x) return []; return [["✎ Düzenle", () => editQuote(a)], ["⤓ PDF indir", () => quotePdf(a)], ["⧉ Çoğalt", () => { db.quotes.push({ ...JSON.parse(JSON.stringify(x)), id: uid(), no: nextNo(x.type), date: today() }); save(); }], del(() => { trashPut("quote", x); db.quotes = db.quotes.filter(y => y.id !== a); })]; }
   if (t === "g") { const x = (db.gear || []).find(y => y.id === a); if (!x) return []; return [["✎ Düzenle", () => editGear(a)], [x.off ? "☑ PDF'e dahil et" : "☐ PDF'ten çıkar", () => { x.off = !x.off; save(); }], del(() => { trashPut("gear", x); db.gear = db.gear.filter(y => y.id !== a); })]; }
+  if (t === "pst") { const p = postRec(a); if (!p) return []; return [["🗓 Günler ve ayarlar", () => editPost(a)], ["+ İçerik ekle", () => addPostItems(a)], [p.off ? "▶ Devam ettir" : "⏸ Duraklat", () => pausePost(a)], del(() => { trashPut("post", p); db.posts = db.posts.filter(x => x.id !== a); })]; }
+  if (t === "psi") { const p = postRec(a), it = p?.items.find(x => x.id === b); if (!it) return []; return [[it.ready ? "○ Edit bitmedi yap" : "✓ Edit bitti yap", () => togglePostItem(a, b)], ["✎ Adını değiştir", () => askModal("İçerik adı", [["ps_t", "İçerik", it.title]], () => { const v = fv("ps_t"); if (!v) return false; it.title = v; })], del(() => { trashPut("postitem", it, { post: a }); p.items = p.items.filter(x => x.id !== b); })]; }
   if (t === "pln") { const p = db.plans.find(x => x.id === a); if (!p) return []; return [["✎ Adını değiştir", () => askModal("Müşteri adı", [["pl_c", "Müşteri adı", p.client]], () => { const c = fv("pl_c"); if (!c) return false; p.client = c; })], del(() => { trashPut("plan", p); db.plans = db.plans.filter(x => x.id !== a); })]; }
   if (t === "pmo") { const p = curPlan(), m = p?.months.find(x => x.id === a); if (!m) return []; return [["✎ Düzenle", () => planMonth(a)], del(() => { trashPut("pmonth", m, { plan: p.id }); p.months = p.months.filter(x => x.id !== a); })]; }
   if (t === "pit") { const m = curMonth(), it = m?.items.find(x => x.id === a); if (!it) return []; return [[it.done ? "○ Çekilmedi yap" : "✓ Çekildi yap", () => togglePit(a)], ["✎ Düzenle", () => planItem(a)], del(() => { trashPut("pitem", it, { plan: st.plan, month: st.pmonth }); m.items = m.items.filter(x => x.id !== a); })]; }
-  if (t === "cl") return [["✎ Düzenle", () => editClient(a)], ["+ İş ekle", () => newJobFor(a)], ["+ Ödeme ekle", () => editPayment(a)],
+  if (t === "cl") return [["✎ Düzenle", () => editClient(a)], ["+ İş ekle", () => newJobFor(a)], ["+ Alınan ödeme", () => editPayment(a)],
     del(() => { trashPut("client", (db.clients || []).find(x => norm(x.name) === norm(a)) || { name: a }, { events: clientJobs(a).map(e => e.id), note: db.notes?.["musteri:" + norm(a)] }); db.clients = (db.clients || []).filter(x => norm(x.name) !== norm(a)); db.events.forEach(e => { if (norm(e.client) === norm(a)) e.client = ""; }); })];
   if (t === "debt") { const d = db.debts.find(x => x.id === a); if (!d) return []; return [["✎ Düzenle", () => editDebt(a)], del(() => { trashPut("debt", d); db.debts = db.debts.filter(x => x.id !== a); })]; }
   if (t === "pay") { const c = clientObj(a), p = (c.payments || []).find(x => x.id === b); if (!p) return []; return [["✎ Düzenle", () => editPayment(a, b)], del(() => { trashPut("payment", p, { client: a }); c.payments = c.payments.filter(x => x.id !== b); })]; }
@@ -1126,7 +1231,7 @@ function ctxItems(ref) {
       ["🗑 Sil", () => { trashPut("event", e); db.events = db.events.filter(x => x.id !== a); save(); }, "danger"]];
   }
   if (t === "inst") { const d = db.debts.find(x => x.id === a), i = d?.inst.find(x => x.id === b); if (!i) return [];
-    return [[i.paid ? "○ Ödenmedi yap" : "✓ Ödendi yap", () => toggleInst(a, b)], ["✎ Borcu düzenle", () => editDebt(a)]]; }
+    return [[i.paid ? "○ Ödenmedi yap" : "✓ Ödendi yap", () => toggleInst(a, b)], ["✎ Ödemeyi düzenle", () => editDebt(a)]]; }
   const x = db.expenses.find(e => e.id === a); if (!x) return [];
   return [[x.paid ? "○ Ödenmedi yap" : "✓ Ödendi yap", () => toggleExp(a)], ["✎ Düzenle", () => editExp(a)], ["🗑 Sil", () => { trashPut("expense", x); db.expenses = db.expenses.filter(e => e.id !== a); save(); }, "danger"]];
 }
@@ -1151,6 +1256,7 @@ addEventListener("scroll", closeCtx, true);
 
 // ---------- BAŞLAT ----------
 setTimeout(runReminders, 5000);
+setTimeout(runPosts, 6000); // önce eşitleme bitsin
 try { const bk = JSON.parse(localStorage.getItem("ajanda-yedekler") || "[]"), seen = new Set();
   const clean = bk.filter(b => { const k = b.date + (b.label || ""); if (seen.has(k)) return false; seen.add(k); return true; });
   if (clean.length !== bk.length) safeSet("ajanda-yedekler", JSON.stringify(clean)); } catch {}
