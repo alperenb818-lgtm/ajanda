@@ -1,4 +1,4 @@
-// AJANDA — tek kullanıcılı kişisel ajanda (veriler cihazda saklanır)
+// Ajanvo (eski adı AJANDA) — tek kullanıcılı kişisel ajanda (veriler cihazda saklanır)
 const AYLAR = ["Ocak","Şubat","Mart","Nisan","Mayıs","Haziran","Temmuz","Ağustos","Eylül","Ekim","Kasım","Aralık"];
 const GUNLER = ["Pzt","Sal","Çar","Per","Cum","Cmt","Paz"];
 const GUN_UZUN = ["Pazar","Pazartesi","Salı","Çarşamba","Perşembe","Cuma","Cumartesi"];
@@ -68,7 +68,7 @@ function merge3(b, l, r) {
   localFirst = (l.updated || 0) > (r.updated || 0);
   const lw = (l.updated || 0) >= (r.updated || 0), id = x => x.id, cn = x => norm(x.name);
   return { ...l, ...r, events: mergeKeyed(b.events, l.events, r.events, id, lw), debts: mergeKeyed(b.debts, l.debts, r.debts, id, lw), expenses: mergeKeyed(b.expenses, l.expenses, r.expenses, id, lw),
-    pages: mergeKeyed(b.pages, l.pages, r.pages, id, lw), plans: mergeKeyed(b.plans, l.plans, r.plans, id, lw), quotes: mergeKeyed(b.quotes, l.quotes, r.quotes, id, lw), gear: mergeKeyed(b.gear, l.gear, r.gear, id, lw), posts: mergeKeyed(b.posts, l.posts, r.posts, id, lw), clients: mergeKeyed(b.clients, l.clients, r.clients, cn, lw),
+    pages: mergeKeyed(b.pages, l.pages, r.pages, id, lw), plans: mergeKeyed(b.plans, l.plans, r.plans, id, lw), quotes: mergeKeyed(b.quotes, l.quotes, r.quotes, id, lw), gear: mergeKeyed(b.gear, l.gear, r.gear, id, lw), posts: mergeKeyed(b.posts, l.posts, r.posts, id, lw), jobs: mergeKeyed(b.jobs, l.jobs, r.jobs, id, lw), packs: mergeKeyed(b.packs, l.packs, r.packs, id, lw), team: mergeKeyed(b.team, l.team, r.team, id, lw), contracts: mergeKeyed(b.contracts, l.contracts, r.contracts, id, lw), clients: mergeKeyed(b.clients, l.clients, r.clients, cn, lw),
     trash: mergeKeyed(b.trash, l.trash, r.trash, x => x.id, lw), notes: mergeObj(b.notes, l.notes, r.notes, lw), settings: mergeObj(b.settings, l.settings, r.settings, lw), accounts: mergeKeyed(b.accounts, l.accounts, r.accounts, id, lw), accEnc: pick3(b.accEnc, l.accEnc, r.accEnc, lw), vault: pick3(b.vault, l.vault, r.vault, lw), vaultOld: pick3(b.vaultOld, l.vaultOld, r.vaultOld, lw), updated: Math.max(l.updated || 0, r.updated || 0) };
 }
 const strip = d => { const { updated, ...rest } = d; for (const k in rest) { const v = rest[k]; if (v == null || (typeof v === "object" && !Object.keys(v).length)) delete rest[k]; } return J(rest); };
@@ -127,7 +127,7 @@ const dateSet = () => { const s = new Set(db.events.filter(onCal).map(e => e.dat
 function render() {
   document.querySelectorAll("#nav button").forEach(b => b.classList.toggle("on", b.dataset.view === st.view));
   const m = $("#main");
-  m.innerHTML = ({ takvim: vTakvim, musteri: vMusteri, borc: vBorc, notlar: vNotlar, icerik: vIcerik, hesap: vHesap, teklif: vTeklif, ekipman: vEkipman, paylasim: vPaylasim, ayar: vAyar })[st.view]();
+  m.innerHTML = ({ takvim: vTakvim, musteri: vMusteri, borc: vBorc, notlar: vNotlar, icerik: vIcerik, hesap: vHesap, teklif: vTeklif, ekipman: vEkipman, paylasim: vPaylasim, uretim: vUretim, ekip: vEkip, ayar: vAyar })[st.view]();
   postBadge();
   afterRender();
 }
@@ -199,11 +199,13 @@ function yearView(y) {
 
 function payPill(e) {
   if (e.pay === "ok") return `<span class="pill p-ok">Ödendi</span>`;
+  if (e.parts?.length) { const n = e.parts.filter(x => x.paid).length; return `<span class="pill ${n === e.parts.length ? "p-ok" : n ? "p-kap" : "p-no"}">${n}/${e.parts.length} ödendi</span>`; }
   if (e.pay === "kapora") return `<span class="pill p-kap">Kapora ${tl(e.kapora)}</span>`;
   return `<span class="pill p-no">Ödenmedi</span>`;
 }
-const remaining = e => e.pay === "ok" ? 0 : (+e.price || 0) - (e.pay === "kapora" ? +e.kapora || 0 : 0);
-const collected = e => e.pay === "ok" ? +e.price || 0 : e.pay === "kapora" ? +e.kapora || 0 : 0;
+const partsPaid = e => (e.parts || []).filter(x => x.paid).reduce((s, x) => s + (+x.amount || 0), 0);
+const remaining = e => e.pay === "ok" ? 0 : e.parts?.length ? Math.max(0, (+e.price || 0) - partsPaid(e)) : (+e.price || 0) - (e.pay === "kapora" ? +e.kapora || 0 : 0);
+const collected = e => e.pay === "ok" ? +e.price || 0 : e.parts?.length ? partsPaid(e) : e.pay === "kapora" ? +e.kapora || 0 : 0;
 
 function vMusteri() {
   const jobs = db.events.filter(e => +e.price > 0).sort((a, b) => b.date.localeCompare(a.date));
@@ -269,7 +271,7 @@ function saveClient(old) {
   const ex = db.clients.find(c => norm(c.name) === norm(old || name)), dup = db.clients.find(c => norm(c.name) === norm(name) && c !== ex);
   if (ex) { ex.name = name; if (dup) { ex.payments = [...(ex.payments || []), ...(dup.payments || [])]; db.clients = db.clients.filter(c => c !== dup); } }
   else if (!dup) db.clients.push({ name });
-  if (old && norm(old) !== norm(name)) { db.events.forEach(e => { if (norm(e.client) === norm(old)) e.client = name; }); if (db.notes?.["musteri:" + norm(old)]) { db.notes["musteri:" + norm(name)] = db.notes["musteri:" + norm(old)]; delete db.notes["musteri:" + norm(old)]; } }
+  if (old && norm(old) !== norm(name)) { db.events.forEach(e => { if (norm(e.client) === norm(old)) e.client = name; }); for (const k of ["jobs", "packs", "quotes", "contracts"]) (db[k] || []).forEach(x => { if (norm(x.client) === norm(old)) x.client = name; }); if (db.notes?.["musteri:" + norm(old)]) { db.notes["musteri:" + norm(name)] = db.notes["musteri:" + norm(old)]; delete db.notes["musteri:" + norm(old)]; } }
   if (!old) {
     const title = fv("c_title"), price = +fv("c_price") || 0, links = parseLinks(fv("c_links")), note = fv("c_note");
     if (title || price || links.length) db.events.push({ id: uid(), title: title || "İş", date: fv("c_date") || today(), time: "", kind: "cekim", place: "", client: name, price, pay: fv("c_pay"), kapora: +fv("c_kap") || 0, note: "", links, showCal: false });
@@ -325,12 +327,12 @@ function vGider(tabs) {
 }
 
 function vAyar() {
-  return `<div class="top"><h1>Ayarlar</h1></div>${remindPanel()}${trashPanel()}${appearancePanel()}<div class="stat" style="margin-bottom:10px"><label class="row-c" style="cursor:pointer;justify-content:space-between"><span><b style="font-weight:600">Kredi taksitlerini takvimde göster</b><div class="l">Kapalıyken taksitler sadece Ödemeler sayfasında görünür.</div></span><input type="checkbox" style="width:auto" ${db.settings?.showInst ? "checked" : ""} onchange="(db.settings ||= {}).showInst = this.checked; save()"></label></div><div class="stat" style="margin-bottom:10px"><b style="font-weight:600">PDF başlığı</b><div class="l" style="margin:4px 0 8px">Müşteriye gönderdiğin aylık dökümlerin üstünde görünecek ad.</div><input value="${esc(db.settings?.brand || "")}" placeholder="Alperen · Fotoğraf & Video" onchange="(db.settings ||= {}).brand = this.value.trim(); saveQuiet()"><div class="l" style="margin:10px 0 6px">İletişim / IBAN (teklif ve faturalarda en altta görünür)</div><textarea rows="3" placeholder="Tel: 05xx · mail@ornek.com&#10;IBAN: TR..." onchange="(db.settings ||= {}).contact = this.value.trim(); saveQuiet()">${esc(db.settings?.contact || "")}</textarea></div>
+  return `<div class="top"><h1>Ayarlar</h1></div>${remindPanel()}${trashPanel()}${appearancePanel()}<div class="stat" style="margin-bottom:10px"><label class="row-c" style="cursor:pointer;justify-content:space-between"><span><b style="font-weight:600">Kredi taksitlerini takvimde göster</b><div class="l">Kapalıyken taksitler sadece Ödemeler sayfasında görünür.</div></span><input type="checkbox" style="width:auto" ${db.settings?.showInst ? "checked" : ""} onchange="(db.settings ||= {}).showInst = this.checked; save()"></label></div><div class="stat" style="margin-bottom:10px"><b style="font-weight:600">PDF başlığı</b><div class="l" style="margin:4px 0 8px">Müşteriye gönderdiğin aylık dökümlerin üstünde görünecek ad.</div><input value="${esc(db.settings?.brand || "")}" placeholder="Alperen · Fotoğraf & Video" onchange="(db.settings ||= {}).brand = this.value.trim(); saveQuiet()"><div class="l" style="margin:10px 0 6px">WhatsApp numaran (müşteri onay sayfasında sana yazabilsin diye)</div><input inputmode="tel" value="${esc(db.settings?.wa || "")}" placeholder="905xxxxxxxxx" onchange="(db.settings ||= {}).wa = this.value.replace(/\\D/g, '').replace(/^0/, '90'); saveQuiet()"><div class="l" style="margin:10px 0 6px">İletişim / IBAN (teklif ve faturalarda en altta görünür)</div><textarea rows="3" placeholder="Tel: 05xx · mail@ornek.com&#10;IBAN: TR..." onchange="(db.settings ||= {}).contact = this.value.trim(); saveQuiet()">${esc(db.settings?.contact || "")}</textarea></div>
   <div class="stat" style="margin-bottom:10px"><b style="font-weight:600">Telefon ↔ Mac eşitleme</b>
   ${sync.token ? `<div class="l" style="margin:4px 0 10px">Açık. Durum: <span id="syncst">${syncMsg || "—"}</span></div><div class="row-c"><button class="btn" onclick="pull()">Şimdi eşitle</button><button class="btn2 danger" onclick="disconnectSync()">Kapat</button></div>`
     : `<div class="l" style="margin:4px 0 10px">GitHub'da sadece "gist" izni olan bir anahtar (token) oluştur ve buraya yapıştır. Her cihazda bir kez yapılır.</div>
   <div class="row-c"><input id="tok" type="password" placeholder="ghp_..." autocomplete="off"><button class="btn" onclick="connectSync()">Bağla</button></div>
-  <a href="https://github.com/settings/tokens/new?scopes=gist&description=AJANDA" target="_blank" style="color:var(--blue);font-size:13px;display:inline-block;margin-top:8px">Anahtar oluştur →</a>`}</div>
+  <a href="https://github.com/settings/tokens/new?scopes=gist&description=Ajanvo" target="_blank" style="color:var(--blue);font-size:13px;display:inline-block;margin-top:8px">Anahtar oluştur →</a>`}</div>
   <div class="stat" style="margin-bottom:10px"><b style="font-weight:600">Otomatik günlük yedek</b>
   <div class="l" style="margin:4px 0 10px">Her gün uygulamayı ilk açtığında kendiliğinden yedek alınır. Son 30 gün saklanır${sync.token ? ", eşitleme açık olduğu için GitHub'da da tutulur" : " (bu cihazda)"}.</div>
   ${backups().slice(0, 35).map((b, i) => { const d = parse(b.date); return `<div class="job"><div class="bd">${d.getDate()} ${AYLAR[d.getMonth()]} ${d.getFullYear()}${b.label ? " · " + b.label : ""}<div class="sub">${b.n} kayıt</div></div><button class="btn2" onclick="restoreBackup(${i})">Geri yükle</button></div>`; }).join("") || `<div class="sub">İlk yedek bugün alınacak.</div>`}</div>
@@ -351,7 +353,7 @@ function nav(dir) {
   else { const s = parse(st.sel); s.setDate(s.getDate() + dir * (st.mode === "hafta" ? 7 : 1)); st.sel = ymd(s); st.cur = s; }
   render();
 }
-function cyclePay(id) { const e = db.events.find(x => x.id === id); e.pay = e.pay === "ok" ? "" : "ok"; save(); }
+function cyclePay(id) { const e = db.events.find(x => x.id === id); if (e.parts?.length && e.pay !== "ok") return editParts(id); e.pay = e.pay === "ok" ? "" : "ok"; save(); }
 function toggleInst(did, iid) { const i = db.debts.find(d => d.id === did).inst.find(x => x.id === iid); i.paid = !i.paid; save(); }
 function toggleExp(id) { const x = db.expenses.find(x => x.id === id); x.paid = !x.paid; save(); }
 
@@ -442,7 +444,7 @@ function importData(inp) {
 
 // ---------- GÜNCELLEME UYARISI ----------
 // Her yayında hem APP_VER hem version.json aynı sayıya yükseltilir.
-const APP_VER = "35";
+const APP_VER = "36";
 async function checkUpdate() {
   try {
     const { v } = await (await fetch("version.json?t=" + Date.now(), { cache: "no-store" })).json();
@@ -661,7 +663,7 @@ function savePayment(n, id) {
 function delPayment(n, id) { if (!confirm("Bu ödeme silinsin mi?")) return; const c = clientObj(n); trashPut("payment", c.payments.find(x => x.id === id), { client: n }); c.payments = c.payments.filter(x => x.id !== id); closeModal(); save(); }
 
 // ---------- ÇÖP KUTUSU (3 gün) ----------
-const TRASH_DAYS = 3, TT = { quote: "Teklif/fatura", gear: "Ekipman", plan: "İçerik planı", pmonth: "Plan ayı", pitem: "İçerik", event: "İş", post: "Paylaşım listesi", postitem: "İçerik", debt: "Ödeme", expense: "Gider", page: "Not sayfası", block: "Not satırı", client: "Müşteri", payment: "Alınan ödeme" };
+const TRASH_DAYS = 3, TT = { job: "Video", pack: "Paket", team: "Ekip üyesi", twork: "Ekip ödemesi", contract: "Sözleşme", quote: "Teklif/fatura", gear: "Ekipman", plan: "İçerik planı", pmonth: "Plan ayı", pitem: "İçerik", event: "İş", post: "Paylaşım listesi", postitem: "İçerik", debt: "Ödeme", expense: "Gider", page: "Not sayfası", block: "Not satırı", client: "Müşteri", payment: "Alınan ödeme" };
 function trashPut(type, item, meta = {}) {
   if (!item) return;
   db.trash ||= []; const t = { id: uid(), type, at: Date.now(), item: JSON.parse(JSON.stringify(item)), meta };
@@ -681,6 +683,8 @@ function restoreTrash(id) {
   else if (t.type === "plan") (db.plans ||= []).push(it);
   else if (t.type === "quote") (db.quotes ||= []).push(it);
   else if (t.type === "gear") (db.gear ||= []).push(it);
+  else if ({ job: 1, pack: 1, team: 1, contract: 1 }[t.type]) { const k = { job: "jobs", pack: "packs", team: "team", contract: "contracts" }[t.type]; (db[k] ||= []).push(it); }
+  else if (t.type === "twork") { const m2 = (db.team || []).find(x => x.id === m.team); if (m2) (m2.works ||= []).push(it); }
   else if (t.type === "post") (db.posts ||= []).push({ ...it, last: Date.now() });
   else if (t.type === "postitem") { const p = (db.posts || []).find(x => x.id === m.post); if (p) p.items.push(it); }
   else if (t.type === "pmonth") { const p = (db.plans || []).find(x => x.id === m.plan); if (p) p.months.push(it); }
@@ -726,7 +730,7 @@ function rmLink(id, i) { const e = db.events.find(x => x.id === id); e.links.spl
 function jobRow(e) {
   const d = parse(e.date);
   return `<div class="job" data-ref="ev:${e.id}" onclick="editEvent('${e.id}')">
-    <div class="bd"><div>${esc(e.title)}</div><div class="sub">${d.getDate()} ${AYLAR[d.getMonth()]} ${GUN_UZUN[d.getDay()]}${e.price ? " · " + tl(e.price) : ""}${e.pay === "kapora" ? " · kalan " + tl(remaining(e)) : ""}</div>${linkChips(e)}</div>
+    <div class="bd"><div>${esc(e.title)}</div><div class="sub">${d.getDate()} ${AYLAR[d.getMonth()]} ${GUN_UZUN[d.getDay()]}${e.price ? " · " + tl(e.price) : ""}${e.pay !== "ok" && (e.pay === "kapora" || e.parts?.length) ? " · kalan " + tl(remaining(e)) : ""}</div>${partLine(e)}${linkChips(e)}</div>
     <button class="ib lkadd" title="Link ekle" onclick="event.stopPropagation();addLinkPrompt('${e.id}')">🔗+</button>
     ${e.price ? `<button onclick="event.stopPropagation();cyclePay('${e.id}')">${payPill(e)}</button>` : ""}</div>`;
 }
@@ -754,7 +758,7 @@ function loadScript(src) { return new Promise((ok, no) => { const s = document.c
 const monthPdf = (n, m) => clientPdf(n, [m]);
 async function clientPdf(n, months) {
   months = [...months].sort();
-  const brand = db.settings?.brand || "AJANDA", dur = e => e.pay === "ok" ? "Ödendi" : e.pay === "kapora" ? "Kapora " + tl(e.kapora) : e.price ? "Ödenmedi" : "—";
+  const brand = db.settings?.brand || "Ajanvo", dur = e => e.pay === "ok" || (e.parts?.length && !remaining(e)) ? "Ödendi" : e.parts?.length ? "Ödenen " + tl(partsPaid(e)) : e.pay === "kapora" ? "Kapora " + tl(e.kapora) : e.price ? "Ödenmedi" : "—";
   const mName = m => { const [y, mo] = m.split("-").map(Number); return `${AYLAR[mo - 1]} ${y}`; };
   const all = clientJobs(n);
   let gTot = 0, gPaid = 0, gN = 0;
@@ -854,7 +858,7 @@ async function accUnlock() {
 }
 async function accSetupStart() { st.newS = b32(crypto.getRandomValues(new Uint8Array(20))); render(); }
 async function accSetupFinish() {
-  const S = st.newS; if (!(await codeOk(S, $("#vc").value))) return vErr("Kod yanlış. Authenticator'daki AJANDA kodunu gir.");
+  const S = st.newS; if (!(await codeOk(S, $("#vc").value))) return vErr("Kod yanlış. Authenticator'daki Ajanvo (eski adı AJANDA) kodunu gir.");
   await pull(); if (db.accEnc) { st.newS = null; render(); return vErr("Hesaplar başka cihazda zaten kurulmuş. O cihazdaki kurulum anahtarıyla bağla."); }
   localStorage.setItem(TK, S); vaultKey = await accKey(S); const start = (db.accounts || []).slice(); st.newS = null; st.showKey = true; await vaultEncrypt(start); vaultTouch();
 }
@@ -863,13 +867,13 @@ async function accLink() {
   if (!(await codeOk(S, $("#vc").value))) return vErr("Anahtar ya da kod yanlış.");
   try { const k = await accKey(S); vaultData = await accDecrypt(k); vaultKey = k; localStorage.setItem(TK, S); vaultTouch(); render(); } catch { vErr("Bu anahtar bu kasaya ait değil."); }
 }
-function drawQR(S) { const el = $("#qr"); if (!el) return; const go = () => { el.innerHTML = ""; new QRCode(el, { text: `otpauth://totp/AJANDA:Hesaplar?secret=${S}&issuer=AJANDA`, width: 180, height: 180, colorDark: "#000", colorLight: "#fff" }); };
+function drawQR(S) { const el = $("#qr"); if (!el) return; const go = () => { el.innerHTML = ""; new QRCode(el, { text: `otpauth://totp/Ajanvo:Hesaplar?secret=${S}&issuer=Ajanvo`, width: 180, height: 180, colorDark: "#000", colorLight: "#fff" }); };
   window.QRCode ? go() : loadScript("https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js").then(go).catch(() => el.textContent = "QR yüklenemedi, anahtarı elle gir."); }
 function accGate() {
   const S = localStorage.getItem(TK), box = (t, body) => `<div class="top"><h1>🔐 Hesaplar</h1></div><div class="stat" style="max-width:460px"><b style="font-weight:600">${t}</b>${body}<div id="verr" class="danger" style="font-size:13px;min-height:18px;margin-top:6px"></div></div>`;
   const codeIn = (fn, btn) => `<div class="f" style="margin-top:10px"><label>Authenticator'daki 6 haneli kod</label><input id="vc" inputmode="numeric" maxlength="7" autocomplete="one-time-code" placeholder="123 456" style="font-size:20px;letter-spacing:3px" onkeydown="if(event.key==='Enter')${fn}()"></div><button class="btn" onclick="${fn}()">${btn}</button>`;
   if (!db.accEnc && st.newS) { setTimeout(() => { drawQR(st.newS); $("#vc")?.focus(); }, 30);
-    return box("Authenticator kurulumu", `<div class="l" style="margin:6px 0 10px;line-height:1.6">1. Telefonda <b>Google Authenticator</b>'ı aç, <b>+ → QR kodu tara</b>.<br>2. Aşağıdaki kodu okut. "AJANDA" adında yeni bir kod çıkacak.<br>3. O 6 haneli kodu aşağı yaz.</div>
+    return box("Authenticator kurulumu", `<div class="l" style="margin:6px 0 10px;line-height:1.6">1. Telefonda <b>Google Authenticator</b>'ı aç, <b>+ → QR kodu tara</b>.<br>2. Aşağıdaki kodu okut. "Ajanvo" adında yeni bir kod çıkacak.<br>3. O 6 haneli kodu aşağı yaz.</div>
       <div id="qr" style="background:#fff;padding:10px;border-radius:10px;width:fit-content;margin:6px 0"></div>
       <div class="l">QR okutamazsan elle gir: <code class="tok" style="display:inline-block;margin-top:4px;user-select:all">${st.newS.match(/.{1,4}/g).join(" ")}</code></div>${codeIn("accSetupFinish", "Kurulumu tamamla")}`); }
   if (!db.accEnc) return box("Hesapları Authenticator ile koru", `<div class="l" style="margin:6px 0 12px;line-height:1.6">Hesap bilgileri şifrelenir, açmak için Google Authenticator'daki 6 haneli kod istenir. Şifre ezberlemene gerek yok.</div><button class="btn" onclick="accSetupStart()">Kurulumu başlat</button>`);
@@ -986,7 +990,7 @@ async function makePdf(html, fname) {
   const wrap = document.createElement("div"); wrap.className = "pdfwrap"; wrap.appendChild(el); document.body.appendChild(wrap);
   try {
     if (!window.html2pdf) await loadScript("https://cdnjs.cloudflare.com/ajax/libs/html2pdf.js/0.10.1/html2pdf.bundle.min.js");
-    const blob = await html2pdf().set({ margin: [12, 12, 14, 12], image: { type: "jpeg", quality: 0.96 }, html2canvas: { scale: 2, backgroundColor: "#ffffff" }, jsPDF: { unit: "mm", format: "a4" }, enableLinks: true, pagebreak: { mode: ["css", "legacy"], avoid: ["tr", ".pmh"] } }).from(el).outputPdf("blob");
+    const blob = await html2pdf().set({ margin: [12, 12, 14, 12], image: { type: "jpeg", quality: 0.96 }, html2canvas: { scale: 2, backgroundColor: "#ffffff" }, jsPDF: { unit: "mm", format: "a4" }, enableLinks: true, pagebreak: { mode: ["css", "legacy"], avoid: ["tr", ".pmh", ".pcl", ".psig"] } }).from(el).outputPdf("blob");
     saveFile(fname.replace(/[\\/:*?"<>|]/g, ""), blob);
   } catch { alert("PDF oluşturulamadı. İnternet bağlantını kontrol et."); }
   wrap.remove();
@@ -998,10 +1002,10 @@ function nextNo(type) { const y = new Date().getFullYear(), pre = (type === "fat
 function qTotals(q) { const ara = q.items.reduce((s, i) => s + (+i.q || 0) * (+i.p || 0), 0), kdv = ara * (+q.kdv || 0) / 100; return { ara, kdv, top: ara + kdv }; }
 function vTeklif() {
   const list = [...(db.quotes || [])].sort((a, b) => b.date.localeCompare(a.date) || b.no.localeCompare(a.no));
-  return `<div class="top"><h1>🧾 Teklif ve fatura</h1><div class="row-c"><button class="btn2" onclick="editQuote(null,'fatura')">+ Fatura</button><button class="btn" onclick="editQuote(null,'teklif')">+ Teklif</button></div></div>
+  return `<div class="top"><h1>🧾 Teklif ve sözleşme</h1><div class="row-c" style="flex-wrap:wrap"><button class="btn2" onclick="editContract()">+ Sözleşme</button><button class="btn2" onclick="editQuote(null,'fatura')">+ Fatura</button><button class="btn" onclick="editQuote(null,'teklif')">+ Teklif</button></div></div>
   ${list.map(q => `<div class="item" data-ref="q:${q.id}" onclick="editQuote('${q.id}')"><span class="pill ${q.type === "fatura" ? "p-ok" : "p-kap"}">${q.type === "fatura" ? "Fatura" : "Teklif"}</span>
     <div class="bd"><div><b style="font-weight:600">${esc(q.client || "Müşteri")}</b> · ${esc(q.no)}</div><div class="sub">${fmtD(q.date)} · ${q.items.length} kalem</div></div>
-    <b style="font-weight:600">${tl(qTotals(q).top)}</b><button class="btn2 pdfb" onclick="event.stopPropagation();quotePdf('${q.id}')">⤓ PDF</button></div>`).join("") || `<div class="empty">Müşteriye fiyat teklifi ya da fatura hazırla, PDF olarak indir.</div>`}`;
+    <b style="font-weight:600">${tl(qTotals(q).top)}</b><button class="btn2 pdfb" onclick="event.stopPropagation();quotePdf('${q.id}')">⤓ PDF</button></div>`).join("") || `<div class="empty">Müşteriye fiyat teklifi ya da fatura hazırla, PDF olarak indir.</div>`}${contractList()}`;
 }
 function editQuote(id, type) {
   const q = id ? db.quotes.find(x => x.id === id) : { type, no: nextNo(type), date: today(), valid: 15, client: "", kdv: 0, note: "", items: [{ d: "", q: 1, p: "" }] };
@@ -1031,7 +1035,7 @@ function saveQuote(pdf) {
   closeModal(); save(); if (pdf) quotePdf(id);
 }
 function quotePdf(id) {
-  const q = db.quotes.find(x => x.id === id), t = qTotals(q), f = q.type === "fatura", brand = db.settings?.brand || "AJANDA";
+  const q = db.quotes.find(x => x.id === id), t = qTotals(q), f = q.type === "fatura", brand = db.settings?.brand || "Ajanvo";
   const extra = f ? (q.due ? `Son ödeme: ${fmtD(q.due)}` : "") : (q.valid ? `Geçerlilik: ${q.valid} gün` : "");
   makePdf(`<div class="ph"><div><div class="pb">${esc(brand)}</div><div class="pm">${f ? "Fatura" : "Fiyat teklifi"}</div></div><div style="text-align:right"><div class="pc">${esc(q.client || "")}</div><div class="pm">${esc(q.no)} · ${fmtD(q.date)}</div>${extra ? `<div class="pm">${extra}</div>` : ""}</div></div>
    <table><thead><tr><th>#</th><th>Açıklama</th><th style="text-align:right">Adet</th><th style="text-align:right">Birim fiyat</th><th style="text-align:right">Tutar</th></tr></thead><tbody>
@@ -1067,7 +1071,7 @@ function saveGear(id) {
 SORT_DONE.gear = ids => { const rest = db.gear.filter(x => !ids.includes(x.id)); db.gear = [...rest, ...ids.map(id => db.gear.find(x => x.id === id))]; saveQuiet(); };
 function gearPdf() {
   const g = (db.gear || []).filter(x => !x.off); if (!g.length) return alert("PDF'e girecek ekipman yok.");
-  const brand = db.settings?.brand || "AJANDA";
+  const brand = db.settings?.brand || "Ajanvo";
   makePdf(`<div class="ph"><div><div class="pb">${esc(brand)}</div><div class="pm">Ekipman listesi</div></div><div style="text-align:right"><div class="pm">${fmtD(today())}</div><div class="pm">${g.reduce((s, x) => s + (+x.n || 1), 0)} parça</div></div></div>
    ${GCAT.filter(c => g.some(x => (x.cat || "Diğer") === c)).map(c => `<div class="pmh"><b>${c}</b></div><table><tbody>${g.filter(x => (x.cat || "Diğer") === c).map(x => `<tr><td style="width:55%"><b>${esc(x.name)}</b></td><td>${esc(x.note || "")}</td><td style="text-align:right;white-space:nowrap">${+x.n > 1 ? "× " + x.n : ""}</td></tr>`).join("")}</tbody></table>`).join("")}
    ${pdfFoot()}`, `${brand} - Ekipman listesi.pdf`);
@@ -1079,14 +1083,14 @@ const NTFY = "https://ntfy.sh";
 function remindPanel() {
   const n = db.settings?.ntfy;
   return `<div class="stat" style="margin-bottom:10px"><b style="font-weight:600">🔔 Telefon bildirimleri</b>
-  ${n ? `<div class="l" style="margin:4px 0 8px">Takvimdeki çekimlerden <b>1 gün</b> ve <b>2 saat önce</b>, paylaşımda <b>içerik azalınca</b> bildirim gelir. Saati girilmemiş çekimler 09:00 sayılır.</div>
+  ${n ? `<div class="l" style="margin:4px 0 8px">Takvimdeki çekimlerden <b>1 gün</b> ve <b>2 saat önce</b>; <b>içerik azalınca</b>, <b>ödeme ve teslim günlerinde</b> ve müşteri <b>onay verince</b> bildirim gelir. Saati girilmemiş çekimler 09:00 sayılır.</div>
     <div class="l">Telefonunda <b>ntfy</b> uygulamasında abone olacağın kanal:</div>
     <div class="row-c" style="margin:6px 0 10px"><code class="tok">${esc(n)}</code><button class="btn2" onclick="navigator.clipboard.writeText('${esc(n)}').then(()=>toast('Kopyalandı'))">⧉ Kopyala</button></div>
     <div class="row-c"><button class="btn" onclick="testNtfy()">Deneme bildirimi gönder</button><button class="btn2 danger" onclick="if(confirm('Hatırlatıcı kapatılsın mı?')){db.settings.ntfy='';save()}">Kapat</button></div>`
   : `<div class="l" style="margin:4px 0 10px">Ücretsiz <b>ntfy</b> uygulamasıyla çekimlerden önce ve paylaşılacak içerik azalınca telefonuna bildirim gelir.</div><button class="btn" onclick="(db.settings ||= {}).ntfy='ajanda-'+crypto.randomUUID().replace(/-/g,'').slice(0,20);save()">Hatırlatıcıyı aç</button>`}</div>`;
 }
 async function ntfySend(body) { const r = await fetch(NTFY + "/", { method: "POST", body: JSON.stringify({ topic: db.settings.ntfy, ...body }) }); if (!r.ok) throw new Error(r.status); }
-async function testNtfy() { try { await ntfySend({ title: "AJANDA", message: "Bildirimler çalışıyor ✓", tags: ["white_check_mark"] }); toast("Gönderildi, telefonuna bakın"); } catch { alert("Gönderilemedi. İnternet bağlantını kontrol et."); } }
+async function testNtfy() { try { await ntfySend({ title: "Ajanvo", message: "Bildirimler çalışıyor ✓", tags: ["white_check_mark"] }); toast("Gönderildi, telefonuna bakın"); } catch { alert("Gönderilemedi. İnternet bağlantını kontrol et."); } }
 let remT;
 function scheduleReminders() { clearTimeout(remT); remT = setTimeout(runReminders, 4000); }
 async function runReminders() {
@@ -1100,6 +1104,9 @@ async function runReminders() {
       want[`aj${e.id.replace(/[^a-z0-9]/gi, "")}${off === 864e5 ? "g" : "s"}`] = { at, title: `${label}: ${e.title}`, message: [e.time ? "Saat " + e.time : "Saat girilmemiş", e.place, e.client].filter(Boolean).join(" · ") };
     }
   }
+  const day9 = k => { const d = parse(k); d.setHours(9, 0, 0, 0); return d.getTime(); }, put = (seq, at, tag, title, message) => { if (at >= now + 60000 && at <= now + 71 * 36e5) want[seq.replace(/[^a-z0-9]/gi, "").slice(0, 60)] = { at, tag, title, message }; };
+  for (const e of db.events) if (e.pay !== "ok") (e.parts || []).forEach(x => { if (!x.paid && x.date) put("pp" + e.id + x.id, day9(x.date), "moneybag", `Ödeme günü: ${e.client || e.title}`, `${x.name} · ${tl(x.amount)} · ${e.title}`); });
+  for (const j of db.jobs || []) if (j.due && j.stage !== "teslim") put("jb" + j.id, day9(j.due), "clapper", `Teslim günü: ${j.client || "Video"}`, j.title);
   for (const rec of db.posts || []) {
     const n = rec.items.filter(i => i.ready).length; if (rec.off) continue;
     nextSlots(rec, n).forEach((ts, k) => { const rem = n - k - 1; if (rem > (rec.warn ?? 3) || ts < now + 60000 || ts > now + 71 * 36e5) return;
@@ -1143,7 +1150,8 @@ function runPosts() {
   safeSet(KEY, JSON.stringify(db)); schedulePush(); scheduleReminders(); // db.updated bilerek değişmez: eski kalmış cihaz yeni düzenlemeleri ezmesin
   if (st.view === "paylasim" && $("#modal").classList.contains("hidden")) render(); else postBadge();
 }
-function postBadge() { const b = document.querySelector('#nav [data-view="paylasim"]'), n = (db.posts || []).filter(postLow).length; if (b) n ? b.dataset.badge = n : delete b.dataset.badge; }
+function postBadge() { const b = document.querySelector('#nav [data-view="paylasim"]'), n = (db.posts || []).filter(postLow).length; if (b) n ? b.dataset.badge = n : delete b.dataset.badge;
+  const u = document.querySelector('#nav [data-view="uretim"]'), k = (db.jobs || []).filter(j => j.stage !== "teslim" && (late(j) || (j.stage === "onay" && j.ap?.st === "ok"))).length; if (u) k ? u.dataset.badge = k : delete u.dataset.badge; }
 function vPaylasim() {
   const list = db.posts || []; st.popen ||= {};
   return `<div class="top"><h1>Paylaşım takibi</h1><button class="btn" onclick="editPost()">+ İşletme ekle</button></div>
@@ -1204,6 +1212,164 @@ SORT_DONE.posts = ids => { const p = (db.posts || []).find(x => x.items.some(i =
 setInterval(runPosts, 20000);
 document.addEventListener("visibilitychange", () => { if (!document.hidden) setTimeout(runPosts, 3000); });
 
+// ---------- ORTAK FORM ----------
+function formModal(title, fields, onOk, delFn, okTxt = "Kaydet") {
+  openModal(`<h2>${title}</h2><div class="fg">${fields.map(f => { const id = "fm_" + f.k, v = f.v ?? ""; if (f.t === "info") return `<div class="l full" style="line-height:1.55">${f.l}</div>`;
+    if (f.t === "check") return `<label class="row-c full" style="cursor:pointer;font-size:13.5px;margin-bottom:10px"><input type="checkbox" id="${id}" style="width:auto" ${v ? "checked" : ""}> ${f.l}</label>`;
+    const inp = f.t === "select" ? `<select id="${id}">${f.o.map(([x, y]) => `<option value="${esc(x)}" ${x === v ? "selected" : ""}>${esc(y)}</option>`).join("")}</select>` : f.t === "area" ? `<textarea id="${id}" rows="${f.rows || 3}" placeholder="${esc(f.ph || "")}">${esc(v)}</textarea>`
+      : `<input id="${id}" type="${f.t || "text"}" ${f.t === "number" ? 'inputmode="decimal" min="0"' : ""} ${f.list ? `list="${id}l"` : ""} value="${esc(v)}" placeholder="${esc(f.ph || "")}">${f.list ? `<datalist id="${id}l">${f.list.map(x => `<option value="${esc(x)}">`).join("")}</datalist>` : ""}`;
+    return `<div class="f ${f.h ? "" : "full"}"><label>${f.l}</label>${inp}</div>`; }).join("")}</div>
+  <div class="acts"><div>${delFn ? `<button class="btn2 danger" id="fmdel">Sil</button>` : ""}</div><div class="row-c"><button class="btn2" onclick="closeModal()">Vazgeç</button><button class="btn" id="fmok">${okTxt}</button></div></div>`);
+  $("#fmok").onclick = () => { const o = {}; fields.forEach(f => { const el = $("#fm_" + f.k); if (el) o[f.k] = f.t === "check" ? el.checked : f.t === "number" ? +el.value || 0 : el.value.trim(); });
+    const miss = fields.find(f => f.req && !o[f.k]); if (miss) return $("#fm_" + miss.k).focus(); closeModal(); onOk(o); save(); };
+  if (delFn) $("#fmdel").onclick = () => { closeModal(); delFn(); };
+}
+const ctxDel = ref => () => ctxItems(ref).at(-1)[1]();
+const plusDays = n => { const d = new Date(); d.setDate(d.getDate() + n); return ymd(d); };
+
+// ---------- ÜRETİM: aşamalar, revizyon, paketler, müşteri onayı ----------
+// db.jobs: [{ id, client, title, stage, due, who, link, rev, revMax, pack, ap:{t,at,st,n}, doneAt, posted }]   db.packs: [{ id, client, name, total, base, revMax, price, from, to, extras }]
+const STAGES = [["cekildi", "Çekildi"], ["edit", "Editte"], ["onay", "Onayda"], ["teslim", "Teslim"]];
+const jobRec = id => (db.jobs || []).find(j => j.id === id), packRec = id => (db.packs || []).find(p => p.id === id), teamRec = id => (db.team || []).find(m => m.id === id);
+const revMax = j => packRec(j.pack)?.revMax ?? j.revMax ?? 2, revOver = j => (j.rev || 0) > revMax(j), late = j => j.stage !== "teslim" && j.due && j.due < today();
+const packDone = p => (+p.base || 0) + (db.jobs || []).filter(j => j.pack === p.id && j.stage === "teslim").length, packAll = p => (+p.base || 0) + (db.jobs || []).filter(j => j.pack === p.id).length;
+function vUretim() {
+  const tab = st.utab || "is", tabs = `<div class="filters"><button class="chip ${tab === "is" ? "on" : ""}" onclick="st.utab='is';render()">Videolar</button><button class="chip ${tab === "paket" ? "on" : ""}" onclick="st.utab='paket';render()">Paketler</button></div>`;
+  if (tab === "paket") { const ps = [...(db.packs || [])].sort((a, b) => (a.client || "").localeCompare(b.client || "", "tr") || (b.from || "").localeCompare(a.from || ""));
+    return `<div class="top"><h1>Üretim</h1><button class="btn" onclick="editPack()">+ Paket ekle</button></div>${tabs}${ps.map(packCard).join("") || `<div class="empty">Müşteriyle anlaştığın paketi gir: ayda 12 video, 2 revizyon gibi. Kaçı bitti, ne kadar ekstra iş yaptın görürsün.</div>`}`; }
+  const all = db.jobs || [], cl = [...new Set(all.map(j => j.client).filter(Boolean))].sort((a, b) => a.localeCompare(b, "tr")); if (!cl.includes(st.ucl)) st.ucl = "";
+  const list = all.filter(j => !st.ucl || j.client === st.ucl);
+  return `<div class="top"><h1>Üretim</h1><button class="btn" onclick="addJobs()">+ Video ekle</button></div>${tabs}
+  ${cl.length > 1 ? `<div class="filters"><button class="chip ${st.ucl ? "" : "on"}" onclick="st.ucl='';render()">Hepsi</button>${cl.map(c => `<button class="chip ${st.ucl === c ? "on" : ""}" data-c="${esc(c)}" onclick="st.ucl=this.dataset.c;render()">${esc(c)}</button>`).join("")}</div>` : ""}
+  ${all.length ? `<div class="kb">${STAGES.map(([k, n]) => { let l = list.filter(j => j.stage === k); const c = l.length; l = k === "teslim" ? l.sort((a, b) => (b.doneAt || "").localeCompare(a.doneAt || "")).slice(0, 15) : l.sort((a, b) => (a.due || "9").localeCompare(b.due || "9"));
+    return `<div class="kbc ${c ? "" : "bos"}"><h4>${n} <span>${c}</span></h4>${l.map(jobCard).join("")}</div>`; }).join("")}</div>` : `<div class="empty">Çektiğin videoları ekle. Çekildi, editte, onayda, teslim diye takip et; düzeltme sayısını ve kimde olduğunu gör.</div>`}`;
+}
+function jobCard(j) {
+  const w = teamRec(j.who), b = (t, fn, c = "btn2") => `<button class="${c}" onclick="event.stopPropagation();${fn}">${t}</button>`, id = j.id;
+  const btn = j.stage === "cekildi" ? b("Edite al →", `setStage('${id}','edit')`) : j.stage === "edit" ? b("Onaya gönder →", `sendApproval('${id}')`) : j.stage === "onay" ? (j.ap?.st === "ok" ? b("Teslim et →", `setStage('${id}','teslim')`, "btn") : b("🔗 Link", `sendApproval('${id}')`) + b("✓ Onayladı", `approveJob('${id}')`) + b("↺ Düzeltme", `askFix('${id}')`)) : j.posted ? "" : b("📤 Paylaşıma ekle", `jobToPost('${id}')`);
+  return `<div class="jc" data-ref="job:${id}" onclick="editJob('${id}')"><b>${esc(j.title)}</b><div class="sub">${[j.client, w && "👤 " + w.name].filter(Boolean).map(esc).join(" · ")}</div>
+   ${j.due && j.stage !== "teslim" ? `<div class="sub" style="${late(j) ? "color:var(--red)" : ""}">📅 ${fmtD(j.due)}${late(j) ? " · gecikti" : ""}</div>` : ""}
+   ${j.rev || j.ap ? `<div class="row-c" style="flex-wrap:wrap;gap:5px;margin-top:6px">${j.rev ? `<span class="pill ${revOver(j) ? "p-no" : "p-kap"}">Revizyon ${j.rev}/${revMax(j)}${revOver(j) ? " · hak aşıldı" : ""}</span>` : ""}${j.stage === "onay" && j.ap ? `<span class="pill ${j.ap.st === "ok" ? "p-ok" : "p-kap"}">${j.ap.st === "ok" ? "Müşteri onayladı" : "Onay bekliyor"}</span>` : ""}</div>` : ""}
+   ${j.stage === "edit" && j.ap?.st === "fix" && j.ap.n ? `<div class="jn">“${esc(j.ap.n)}”</div>` : ""}${btn ? `<div class="jb">${btn}</div>` : ""}</div>`;
+}
+function setStage(id, s) { const j = jobRec(id); if (!j) return; j.stage = s; if (s === "teslim") j.doneAt = today(); else delete j.doneAt; if (s === "cekildi") delete j.ap; save(); }
+function approveJob(id) { const j = jobRec(id); j.ap = { ...(j.ap || {}), st: "ok" }; save(); }
+function applyFix(j, note) { j.rev = (j.rev || 0) + 1; j.stage = "edit"; j.ap = { ...(j.ap || {}), st: "fix", n: note }; }
+function askFix(id) { formModal("Düzeltme istendi", [{ k: "n", l: "Müşteri ne istedi? (isteğe bağlı)", t: "area" }], o => { const j = jobRec(id); applyFix(j, o.n); if (revOver(j)) setTimeout(() => extraWork(j.client, "Ekstra revizyon: " + j.title, j.pack, `Bu video için ${revMax(j)} revizyon hakkı doldu. Ücretli yapacaksan tutarı yaz, ücretsizse Vazgeç'e bas.`), 50); }); }
+function jobToPost(id) { const j = jobRec(id), p = (db.posts || []).find(x => norm(x.biz) === norm(j.client)); if (!p) return alert(`Önce Paylaşım sayfasında "${j.client || "işletme"}" için takip oluştur.`); p.items.push({ id: uid(), title: j.title, ready: true }); j.posted = true; save(); toast("Paylaşım listesine eklendi"); }
+const packOpts = c => [["", "Paket yok"], ...(db.packs || []).filter(p => !c || norm(p.client) === norm(c)).map(p => [p.id, `${p.client} · ${p.name}`])], teamOpts = () => [["", "Kimse"], ...(db.team || []).map(m => [m.id, m.name])];
+function addJobs(client, pack) {
+  formModal("Video ekle", [{ k: "client", l: "Müşteri", v: client, list: clientNames(), ph: "Ak Çarşı" }, { k: "n", l: "Kaç video?", t: "number", v: 1, h: 1 }, { k: "due", l: "Teslim tarihi", t: "date", h: 1 }, { k: "ti", l: "Başlıklar (isteğe bağlı, her satıra bir tane)", t: "area" }, { k: "who", l: "Kim yapıyor?", t: "select", o: teamOpts(), h: 1 }, { k: "pack", l: "Paket", t: "select", o: packOpts(), v: pack, h: 1 }], o => {
+    const ti = o.ti.split("\n").map(x => x.trim()).filter(Boolean), n = Math.min(100, Math.max(1, o.n, ti.length)), c = o.client || packRec(o.pack)?.client || ""; db.jobs ||= [];
+    const start = db.jobs.filter(j => norm(j.client) === norm(c)).length; for (let i = 0; i < n; i++) db.jobs.push({ id: uid(), client: c, title: ti[i] || `Video ${start + i + 1}`, stage: "cekildi", due: o.due, who: o.who, link: "", rev: 0, pack: o.pack }); st.utab = "is"; }, null, "Ekle");
+}
+function editJob(id) {
+  const j = jobRec(id); formModal("Videoyu düzenle", [{ k: "title", l: "Başlık", v: j.title, req: 1 }, { k: "client", l: "Müşteri", v: j.client, list: clientNames(), h: 1 }, { k: "stage", l: "Aşama", t: "select", o: STAGES, v: j.stage, h: 1 }, { k: "due", l: "Teslim tarihi", t: "date", v: j.due, h: 1 }, { k: "who", l: "Kim yapıyor?", t: "select", o: teamOpts(), v: j.who, h: 1 }, { k: "pack", l: "Paket", t: "select", o: packOpts(), v: j.pack }, { k: "rev", l: "Yapılan revizyon", t: "number", v: j.rev || 0, h: 1 }, ...(packRec(j.pack) ? [] : [{ k: "revMax", l: "Revizyon hakkı", t: "number", v: revMax(j), h: 1 }]), { k: "link", l: "Video linki", v: j.link, ph: "https://drive.google.com/..." }],
+    o => { const s = o.stage; delete o.stage; Object.assign(j, o); if (s !== j.stage) { j.stage = s; if (s === "teslim") j.doneAt = today(); else delete j.doneAt; } }, ctxDel("job:" + id));
+}
+// --- paketler ---
+function packCard(p) {
+  const d = packDone(p), a = packAll(p), ex = p.extras || [], over = a - p.total, sum = ex.reduce((s, x) => s + (+x.price || 0), 0), free = ex.filter(x => !+x.price).length;
+  return `<div class="stat" style="margin-bottom:10px" data-ref="pack:${p.id}"><div class="row-c" style="justify-content:space-between"><div><b style="font-weight:600">${esc(p.client)}</b><div class="l">${esc(p.name)}${p.from ? ` · ${fmtD(p.from)}${p.to ? " – " + fmtD(p.to) : ""}` : ""}</div></div><span class="pill ${d >= p.total ? "p-ok" : "p-kap"}">${d}/${p.total} teslim</span></div>
+  <div class="prog"><div style="width:${p.total ? Math.min(100, Math.round(d / p.total * 100)) : 0}%"></div></div>
+  <div class="l">${d >= p.total ? "Paket tamamlandı" : `${p.total - d} video kaldı`} · ${p.revMax ?? 2} revizyon hakkı${over > 0 ? ` · <span style="color:var(--red)">pakete göre ${over} fazla video var</span>` : ""}</div>
+  ${ex.length ? `<div class="l" style="margin-top:8px"><b style="color:var(--amb)">${ex.length} ekstra iş</b> · ${tl(sum)}${free ? ` · ${free} tanesi ücretsiz` : ""}</div>${ex.map(x => `<div class="job"><div class="bd">${esc(x.title)}<div class="sub">${fmtD(x.date)}</div></div><span>${+x.price ? tl(x.price) : "Ücretsiz"}</span><button class="ib" title="Kaldır" onclick="rmExtra('${p.id}','${x.id}')">✕</button></div>`).join("")}` : ""}
+  <div class="row-c" style="margin-top:10px;flex-wrap:wrap"><button class="btn2" data-c="${esc(p.client)}" onclick="addJobs(this.dataset.c,'${p.id}')">+ Video</button><button class="btn2" data-c="${esc(p.client)}" onclick="extraWork(this.dataset.c,'','${p.id}')">+ Ekstra iş</button><button class="btn2" onclick="editPack('${p.id}')">✎ Düzenle</button><button class="btn2" onclick="renewPack('${p.id}')">↻ Yeni dönem</button></div></div>`;
+}
+function editPack(id) {
+  const p = id ? packRec(id) : {}; formModal(id ? "Paketi düzenle" : "Yeni paket", [{ k: "client", l: "Müşteri", v: p.client, list: clientNames(), req: 1 }, { k: "name", l: "Paket adı", v: p.name || "Aylık paket" }, { k: "total", l: "Anlaşılan video", t: "number", v: p.total || 12, h: 1 }, { k: "revMax", l: "Video başı revizyon hakkı", t: "number", v: p.revMax ?? 2, h: 1 }, { k: "from", l: "Başlangıç", t: "date", v: id ? p.from : today(), h: 1 }, { k: "to", l: "Bitiş", t: "date", v: id ? p.to : plusDays(30), h: 1 }, { k: "base", l: "Uygulamaya girmeden önce teslim edilen", t: "number", v: p.base || 0 }],
+    o => { if (id) Object.assign(p, o); else (db.packs ||= []).push({ id: uid(), ...o, extras: [] }); st.utab = "paket"; }, id && ctxDel("pack:" + id));
+}
+function renewPack(id) { const p = packRec(id); formModal("Yeni dönem başlat", [{ t: "info", l: `${esc(p.client)} · ${esc(p.name)} aynı şartlarla yeniden açılır. Eski dönem listede kalır.` }, { k: "from", l: "Başlangıç", t: "date", v: today(), h: 1 }, { k: "to", l: "Bitiş", t: "date", v: plusDays(30), h: 1 }], o => db.packs.push({ ...p, id: uid(), base: 0, extras: [], ...o }), null, "Başlat"); }
+function extraWork(client, title, pack, info) {
+  formModal("Ekstra iş", [...(info ? [{ t: "info", l: info }] : []), { k: "title", l: "Yapılan ekstra iş", v: title, req: 1, ph: "Ek 2 hikâye videosu" }, { k: "price", l: "Ücret (₺) · boşsa ücretsiz sayılır", t: "number", v: "" }, { k: "add", l: "Ücreti Gelecek ödemeler'e yaz", t: "check", v: true }], o => {
+    const p = packRec(pack); if (p) (p.extras ||= []).push({ id: uid(), title: o.title, price: o.price, date: today() });
+    if (o.price && o.add) db.events.push({ id: uid(), title: o.title, date: today(), time: "", kind: "cekim", place: "", client: client || "", price: o.price, pay: "", kapora: 0, note: "", links: [], showCal: false });
+    if (!p && !(o.price && o.add)) toast("Paket seçili olmadığı için kaydedilmedi"); });
+}
+function rmExtra(pid, id) { if (!confirm("Bu ekstra iş listeden kaldırılsın mı? Gelecek ödemeler'e yazıldıysa orada kalır.")) return; const p = packRec(pid); p.extras = p.extras.filter(x => x.id !== id); save(); }
+// --- müşteri onay linki: cevap, linke özel rastgele ntfy kanalından gelir (kanal mesajı 12 saat tutar) ---
+const b64u = o => btoa(String.fromCharCode(...new TextEncoder().encode(JSON.stringify(o)))).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+const apLink = j => new URL("onay.html", location.href.split(/[?#]/)[0]).href + "#" + b64u({ t: j.ap.t, b: j.client, i: j.title, u: j.link, a: db.settings?.brand || "", w: db.settings?.wa || "", r: (j.rev || 0) + 1 });
+function sendApproval(id) {
+  const j = jobRec(id); if (/^https?:\/\//i.test(j.link || "")) return makeApproval(id);
+  formModal("Onaya gönder", [{ k: "link", l: "Video linki (Drive, YouTube, WeTransfer…)", ph: "https://drive.google.com/...", req: 1 }, { t: "info", l: "Müşteri üye olmadan bu linkten izleyip onaylar ya da düzeltme ister. Drive kullanıyorsan paylaşımı “Bağlantıya sahip herkes” yap." }], o => { j.link = parseLinks(o.link)[0] || ""; if (j.link) setTimeout(() => makeApproval(id), 30); else toast("Geçerli bir link yaz"); }, null, "Devam");
+}
+function makeApproval(id) {
+  const j = jobRec(id); if (!(j.ap?.t && j.ap.st === "bekliyor")) j.ap = { t: "ajo" + crypto.randomUUID().replace(/-/g, ""), at: Date.now(), st: "bekliyor" };
+  j.stage = "onay"; save(); const url = apLink(j), msg = `Merhaba, "${j.title}" hazır. Buradan izleyip onaylayabilir ya da düzeltme yazabilirsiniz:\n${url}`;
+  openModal(`<h2>Onay linki hazır</h2><div class="l" style="margin-bottom:10px;line-height:1.55">Linki müşterine gönder. Cevap verince video kendiliğinden güncellenir. Cevap 12 saat bekletilir; bu sürede Ajanvo'yu bir kez açman yeterli. ${db.settings?.wa ? "Müşteri istersen WhatsApp'tan da yazabilir." : "Ayarlar'a WhatsApp numaranı yazarsan müşteri oradan da haber verebilir."}</div>
+  <textarea readonly rows="3" id="ap_u" onclick="this.select()">${esc(url)}</textarea>
+  <div class="acts"><button class="btn2" onclick="closeModal()">Kapat</button><div class="row-c"><a class="btn2" style="text-decoration:none;color:inherit" target="_blank" rel="noopener" href="https://wa.me/?text=${encodeURIComponent(msg)}">WhatsApp</a><button class="btn" onclick="navigator.clipboard.writeText($('#ap_u').value).then(()=>toast('Link kopyalandı'))">⧉ Linki kopyala</button></div></div>`);
+}
+async function pollApprovals() {
+  const wait = (db.jobs || []).filter(j => j.ap?.t && j.ap.st === "bekliyor").slice(-40); if (!wait.length || document.hidden) return;
+  try {
+    const r = await fetch(`${NTFY}/${wait.map(j => j.ap.t).join(",")}/json?poll=1&since=12h`); if (!r.ok) return; let ch = 0;
+    for (const line of (await r.text()).split("\n")) { if (!line.trim()) continue; let m, d; try { m = JSON.parse(line); if (m.event !== "message") continue; d = JSON.parse(m.message); } catch { continue; }
+      const j = (db.jobs || []).find(x => x.ap?.t === m.topic && x.ap.st === "bekliyor"); if (!j || !["ok", "fix"].includes(d?.v)) continue; // dışarıdan gelen veri: sadece bilinen cevaplar
+      const note = String(d.n || "").slice(0, 1200); j.ap.msg = String(m.id || "").slice(0, 40); if (d.v === "ok") j.ap.st = "ok"; else applyFix(j, note); ch++;
+      const title = d.v === "ok" ? `${j.client || "Müşteri"} onayladı` : `${j.client || "Müşteri"} düzeltme istedi`; toast(title);
+      if (db.settings?.ntfy) ntfySend({ title, message: j.title + (note ? ": " + note.slice(0, 200) : ""), tags: [d.v === "ok" ? "white_check_mark" : "pencil2"], sequence_id: "ap" + j.ap.msg.replace(/[^a-z0-9]/gi, "") }).catch(() => {}); }
+    if (ch) { safeSet(KEY, JSON.stringify(db)); schedulePush(); if (st.view === "uretim" && $("#modal").classList.contains("hidden")) render(); else postBadge(); }
+  } catch {}
+}
+setInterval(pollApprovals, 45000);
+
+// ---------- ÖDEME PLANI (işin ücretini parçalara böler) ----------
+const partLine = e => { if (e.pay === "ok" || !e.parts?.length) return ""; const x = e.parts.find(p => !p.paid); return x ? `<div class="sub" style="${x.date && x.date < today() ? "color:var(--red)" : ""}">💳 Sıradaki: ${esc(x.name)} ${tl(x.amount)}${x.date ? " · " + fmtD(x.date) : ""}</div>` : ""; };
+function editParts(id) { const e = db.events.find(x => x.id === id); st.pp = { id, rows: JSON.parse(JSON.stringify(e.parts || [])) }; if (!st.pp.rows.length) partTpl([["Kapora", 50], ["Teslim", 50]]); else drawParts(); }
+function partTpl(t) { const e = db.events.find(x => x.id === st.pp.id), pr = +e.price || 0; let used = 0; st.pp.rows = t.map(([name, pc], i) => { const amount = i === t.length - 1 ? pr - used : Math.round(pr * pc / 100); used += amount; return { id: uid(), name, amount, date: i ? "" : e.date, paid: i === 0 && e.pay === "kapora" }; }); drawParts(); }
+function drawParts() {
+  const e = db.events.find(x => x.id === st.pp.id), R = st.pp.rows, sum = R.reduce((s, x) => s + (+x.amount || 0), 0), diff = (+e.price || 0) - sum;
+  openModal(`<h2>Ödeme planı</h2><div class="sub" style="margin:-8px 0 12px">${esc(e.client || "")} · ${esc(e.title)} · ${tl(e.price)}</div>
+  <div class="dayp" style="margin-bottom:12px"><button class="chip" onclick="partTpl([['Kapora',50],['Teslim',50]])">%50 + %50</button><button class="chip" onclick="partTpl([['Kapora',30],['Çekim günü',40],['Teslim',30]])">30 + 40 + 30</button><button class="chip" onclick="partTpl([['Kapora',25],['Çekim günü',25],['İlk kurgu',25],['Teslim',25]])">4 eşit parça</button></div>
+  ${R.map((x, i) => `<div class="prow"><span class="chk ${x.paid ? "on" : ""}" title="Ödendi" onclick="st.pp.rows[${i}].paid=!st.pp.rows[${i}].paid;drawParts()">${x.paid ? "✓" : ""}</span><input value="${esc(x.name)}" onchange="st.pp.rows[${i}].name=this.value"><input type="number" inputmode="decimal" value="${x.amount}" onchange="st.pp.rows[${i}].amount=+this.value||0;drawParts()"><input type="date" value="${x.date || ""}" onchange="st.pp.rows[${i}].date=this.value"><button class="ib danger" title="Kaldır" onclick="st.pp.rows.splice(${i},1);drawParts()">✕</button></div>`).join("")}
+  <button class="btn2" onclick="st.pp.rows.push({id:uid(),name:'Ödeme',amount:${Math.max(0, diff)},date:'',paid:false});drawParts()">+ Parça ekle</button>
+  <div class="l" style="margin-top:10px;${diff ? "color:var(--red)" : ""}">${diff ? `Parçaların toplamı ${tl(sum)}; ücretle arasında ${tl(Math.abs(diff))} fark var.` : `Toplam ${tl(sum)} ✓`}</div>
+  <div class="acts"><div>${e.parts?.length ? `<button class="btn2 danger" onclick="saveParts(true)">Planı kaldır</button>` : ""}</div><div class="row-c"><button class="btn2" onclick="closeModal()">Vazgeç</button><button class="btn" onclick="saveParts()">Kaydet</button></div></div>`);
+}
+function saveParts(rm) { document.activeElement?.blur?.(); const e = db.events.find(x => x.id === st.pp.id); if (rm || !st.pp.rows.length) delete e.parts; else { e.parts = st.pp.rows; if (e.pay !== "") e.pay = ""; } closeModal(); save(); }
+
+// ---------- EKİP ----------
+const teamOwe = m => (m.works || []).filter(w => !w.paid).reduce((s, w) => s + (+w.amount || 0), 0);
+function vEkip() {
+  const list = db.team || [], owe = list.reduce((s, m) => s + teamOwe(m), 0); st.topen ||= {};
+  return `<div class="top"><h1>Ekip</h1><button class="btn" onclick="editTeam()">+ Kişi ekle</button></div><div class="stats"><div class="stat"><div class="l">Ekibe ödenecek</div><div class="v" style="color:var(--amb)">${tl(owe)}</div></div></div>
+  ${list.map(m => { const o = teamOwe(m), js = (db.jobs || []).filter(j => j.who === m.id && j.stage !== "teslim"), open = st.topen[m.id], ws = [...(m.works || [])].sort((a, b) => a.paid - b.paid || b.date.localeCompare(a.date));
+    return `<div class="cp ${open ? "open" : ""}"><div class="cph" data-ref="tm:${m.id}" onclick="st.topen['${m.id}']=!st.topen['${m.id}'];render()"><span class="av">${esc(m.name.split(/\s+/).map(x => x[0]).slice(0, 2).join("").toLocaleUpperCase("tr"))}</span><div class="bd"><b>${esc(m.name)}</b><div class="sub">${[m.role, js.length && js.length + " iş elinde"].filter(Boolean).map(esc).join(" · ")}</div></div><span class="pill ${o ? "p-kap" : "p-ok"}">${o ? tl(o) : "Borç yok"}</span><span class="cv">›</span></div>
+    ${open ? `<div class="cpb">${js.length ? `<div class="mgh" style="margin-top:8px"><b>Elindeki işler</b></div>${js.map(j => `<div class="job" onclick="editJob('${j.id}')"><div class="bd">${esc(j.title)}<div class="sub">${esc(j.client)} · ${STAGES.find(x => x[0] === j.stage)?.[1]}${j.due ? " · " + fmtD(j.due) : ""}</div></div></div>`).join("")}` : ""}
+     <div class="mgh" style="margin-top:8px"><b>Ödemeleri</b></div>${ws.map(w => `<div class="job" data-ref="tw:${m.id}:${w.id}"><span class="chk ${w.paid ? "on" : ""}" onclick="toggleWork('${m.id}','${w.id}')">${w.paid ? "✓" : ""}</span><div class="bd" style="${w.paid ? "opacity:.55" : ""}" onclick="editWork('${m.id}','${w.id}')">${esc(w.title)}<div class="sub">${[w.client, fmtD(w.date)].filter(Boolean).map(esc).join(" · ")}</div></div><span>${tl(w.amount)}</span></div>`).join("") || `<div class="sub">Kayıt yok.</div>`}
+     <div class="row-c" style="margin-top:10px;flex-wrap:wrap"><button class="btn2" onclick="editWork('${m.id}')">+ Ödeme kaydı</button><button class="btn2" onclick="editTeam('${m.id}')">✎ Düzenle</button>${m.phone ? `<a class="btn2" style="text-decoration:none;color:inherit" href="tel:${esc(m.phone.replace(/[^\d+]/g, ""))}">📞 Ara</a>` : ""}</div></div>` : ""}</div>`; }).join("") || `<div class="empty">Kurgucu, drone operatörü, ikinci kameraman… Kime ne kadar borcun var burada tut.</div>`}`;
+}
+function editTeam(id) { const m = id ? teamRec(id) : {}; formModal(id ? "Kişiyi düzenle" : "Yeni kişi", [{ k: "name", l: "Ad", v: m.name, req: 1 }, { k: "role", l: "Görevi", v: m.role, list: ["Kurgucu", "Kameraman", "Drone operatörü", "Grafiker", "Sosyal medya uzmanı", "Reklam uzmanı"], h: 1 }, { k: "phone", l: "Telefon", v: m.phone, t: "tel", h: 1 }], o => { if (id) Object.assign(m, o); else (db.team ||= []).push({ id: uid(), ...o, works: [] }); }, id && ctxDel("tm:" + id)); }
+function editWork(mid, id) { const m = teamRec(mid), w = id ? m.works.find(x => x.id === id) : {}; formModal(id ? "Ödeme kaydını düzenle" : `${esc(m.name)} · ödeme kaydı`, [{ k: "title", l: "Yaptığı iş", v: w.title, req: 1, ph: "4 reels kurgu" }, { k: "amount", l: "Tutar (₺)", t: "number", v: w.amount || "", h: 1 }, { k: "date", l: "Tarih", t: "date", v: w.date || today(), h: 1 }, { k: "client", l: "Hangi müşteri için?", v: w.client, list: clientNames() }, { k: "paid", l: "Ödendi", t: "check", v: w.paid }], o => { o.date ||= today(); if (id) Object.assign(w, o); else (m.works ||= []).push({ id: uid(), ...o }); (st.topen ||= {})[mid] = true; }, id && ctxDel(`tw:${mid}:${id}`)); }
+function toggleWork(mid, id) { const w = teamRec(mid).works.find(x => x.id === id); w.paid = !w.paid; save(); }
+
+// ---------- SÖZLEŞME ----------
+function contractList() { const l = [...(db.contracts || [])].sort((a, b) => b.no.localeCompare(a.no)); return l.length ? `<div class="sub" style="margin:18px 0 8px;font-weight:600;color:var(--tx)">Sözleşmeler</div>${l.map(c => `<div class="item" data-ref="ctr:${c.id}" onclick="editContract('${c.id}')"><span class="pill p-ok">Sözleşme</span><div class="bd"><div><b style="font-weight:600">${esc(c.client)}</b> · ${esc(c.no)}</div><div class="sub">${fmtD(c.date)}</div></div><b style="font-weight:600">${c.price ? tl(c.price) : ""}</b><button class="btn2 pdfb" onclick="event.stopPropagation();contractPdf('${c.id}')">⤓ PDF</button></div>`).join("")}` : ""; }
+function editContract(id) {
+  const c = id ? db.contracts.find(x => x.id === id) : {}, y = new Date().getFullYear(), no = c.no || `S-${y}-${String(Math.max(0, ...(db.contracts || []).map(x => +(x.no.match(new RegExp(`^S-${y}-(\\d+)$`)) || [])[1] || 0)) + 1).padStart(3, "0")}`;
+  formModal(id ? "Sözleşmeyi düzenle" : "Yeni sözleşme", [{ t: "info", l: "Hazır bir taslaktır, hukuki danışmanlık değildir. İmzalamadan önce bir avukata göster." }, { k: "client", l: "Müşteri / firma", v: c.client, list: clientNames(), req: 1, h: 1 }, { k: "no", l: "Sözleşme no", v: no, h: 1 }, { k: "info", l: "Müşteri bilgileri (adres, vergi no, yetkili)", v: c.info, t: "area", rows: 2 }, { k: "me", l: "Senin bilgilerin (ad/ünvan, adres, vergi no)", v: c.me ?? db.settings?.contractMe ?? "", t: "area", rows: 2 }, { k: "scope", l: "Yapılacak iş", v: c.scope || "Ayda 12 adet kısa video (reels) çekimi, kurgusu ve teslimi.", t: "area", rows: 2 }, { k: "date", l: "Sözleşme tarihi", t: "date", v: c.date || today(), h: 1 }, { k: "price", l: "Bedel (₺)", t: "number", v: c.price || "", h: 1 }, { k: "from", l: "Başlangıç", t: "date", v: c.from || today(), h: 1 }, { k: "to", l: "Bitiş (boş = süresiz)", t: "date", v: c.to, h: 1 }, { k: "pay", l: "Ödeme şekli", v: c.pay || "%50 sözleşme imzalanınca, %50 teslimde." }, { k: "kdv", l: "Bedele KDV dahil", t: "check", v: c.kdv }, { k: "rev", l: "Revizyon hakkı (video başı)", t: "number", v: c.rev ?? 2, h: 1 }, { k: "fb", l: "Müşterinin cevap süresi (gün)", t: "number", v: c.fb ?? 3, h: 1 }, { k: "dl", l: "Çekimden sonra teslim (gün)", t: "number", v: c.dl ?? 7, h: 1 }, { k: "cancel", l: "Geç iptalde kesinti (%)", t: "number", v: c.cancel ?? 50, h: 1 }, { k: "court", l: "Yetkili mahkeme (il)", v: c.court || "İstanbul", h: 1 }],
+    o => { o.date ||= today(); (db.settings ||= {}).contractMe = o.me; if (id) Object.assign(c, o); else (db.contracts ||= []).push({ id: uid(), ...o }); }, id && ctxDel("ctr:" + id));
+}
+function contractPdf(id) {
+  const c = db.contracts.find(x => x.id === id), brand = db.settings?.brand || "Ajanvo", nl = t => esc(t || "").replace(/\n/g, "<br>"), M = [];
+  const add = (t, x) => M.push(`<div class="pcl"><b>${M.length + 1}. ${t}</b><p>${x}</p></div>`);
+  add("Taraflar", `<b>Hizmet veren:</b> ${nl(c.me || brand)}<br><b>Müşteri:</b> ${esc(c.client)}${c.info ? "<br>" + nl(c.info) : ""}`);
+  add("Konu", nl(c.scope)); add("Süre", `Sözleşme ${fmtD(c.from || c.date)} tarihinde başlar${c.to ? ` ve ${fmtD(c.to)} tarihinde sona erer` : " ve taraflardan biri 30 gün önceden yazılı olarak bildirmedikçe devam eder"}.`);
+  add("Bedel ve ödeme", `${c.price ? `Toplam bedel ${tl(c.price)} (${c.kdv ? "KDV dahil" : "KDV hariç"}) olarak belirlenmiştir. ` : "Bedel taraflarca ayrıca yazılı olarak belirlenir. "}${nl(c.pay)} Ödeme gecikirse hizmet veren, ödeme yapılana kadar işi durdurabilir.`);
+  add("Teslim", `Videolar, çekim ve gerekli materyallerin tamamlanmasından itibaren ${c.dl} gün içinde dijital olarak teslim edilir. Müşteriden kaynaklanan gecikmeler teslim süresine eklenir.`);
+  add("Revizyon", `Her video için ${c.rev} revizyon hakkı bedele dahildir. Bu hakkı aşan düzeltmeler ayrıca ücretlendirilir. Çekimin yenilenmesini gerektiren talepler revizyon sayılmaz.`);
+  add("Onay", `Müşteri, kendisine gönderilen videoya ${c.fb} gün içinde onay verir ya da düzeltmelerini tek seferde yazılı olarak bildirir. Bu sürede bildirim yapılmazsa video onaylanmış kabul edilir.`);
+  add("Ek işler", "Bu sözleşmede yazılı olmayan işler, taraflar yazılı olarak (e-posta veya WhatsApp dahil) anlaştıktan sonra ek ücretle yapılır.");
+  add("İptal ve erteleme", `Çekime 48 saatten az kala müşteri tarafından yapılan iptallerde, o çekimin bedelinin %${c.cancel} kadarı tahsil edilir. Mücbir sebeplerde taraflar yeni bir tarih belirler.`);
+  add("Kullanım hakları", "Teslim edilen videoların kullanım hakkı, bedelin tamamı ödendiğinde müşteriye geçer. Ham görüntüler teslim kapsamında değildir. Hizmet veren, müşteri yazılı olarak karşı çıkmadıkça çalışmaları portfolyosunda kullanabilir.");
+  add("Gizlilik", "Taraflar, birbirlerinden edindikleri ticari bilgileri ve hesap şifrelerini üçüncü kişilerle paylaşmaz. Sözleşme bitince hesap erişimleri kapatılır.");
+  add("Uyuşmazlık", `Bu sözleşmeden doğan uyuşmazlıklarda ${esc(c.court || "İstanbul")} mahkemeleri ve icra daireleri yetkilidir.`);
+  return makePdf(`<div class="ph"><div><div class="pb">${esc(brand)}</div><div class="pm">Hizmet sözleşmesi</div></div><div style="text-align:right"><div class="pc">${esc(c.client)}</div><div class="pm">${esc(c.no)} · ${fmtD(c.date)}</div></div></div>${M.join("")}<div class="psig"><div><b>Hizmet veren</b><span>Ad soyad / imza</span></div><div><b>Müşteri</b><span>Ad soyad / imza</span></div></div>`, `${c.client} - Sözleşme ${c.no}.pdf`);
+}
+
 // ---------- SAĞ TIK MENÜSÜ (telefonda basılı tut) ----------
 const refOf = x => x.t === "ev" ? "ev:" + x.o.id : x.t === "inst" ? "inst:" + x.d.id + ":" + x.o.id : "exp:" + x.o.id;
 function ctxItems(ref) {
@@ -1213,6 +1379,11 @@ function ctxItems(ref) {
   if (t === "acc") return vaultData ? [["✎ Düzenle", () => editAcc(a)], ["🗑 Sil", () => delAcc(a), "danger"]] : [];
   if (t === "q") { const x = (db.quotes || []).find(y => y.id === a); if (!x) return []; return [["✎ Düzenle", () => editQuote(a)], ["⤓ PDF indir", () => quotePdf(a)], ["⧉ Çoğalt", () => { db.quotes.push({ ...JSON.parse(JSON.stringify(x)), id: uid(), no: nextNo(x.type), date: today() }); save(); }], del(() => { trashPut("quote", x); db.quotes = db.quotes.filter(y => y.id !== a); })]; }
   if (t === "g") { const x = (db.gear || []).find(y => y.id === a); if (!x) return []; return [["✎ Düzenle", () => editGear(a)], [x.off ? "☑ PDF'e dahil et" : "☐ PDF'ten çıkar", () => { x.off = !x.off; save(); }], del(() => { trashPut("gear", x); db.gear = db.gear.filter(y => y.id !== a); })]; }
+  if (t === "job") { const j = jobRec(a); if (!j) return []; return [["✎ Düzenle", () => editJob(a)], ...STAGES.filter(x => x[0] !== j.stage).map(x => ["→ " + x[1], () => setStage(a, x[0])]), ["+ Ekstra iş yaz", () => extraWork(j.client, "", j.pack)], del(() => { trashPut("job", j); db.jobs = db.jobs.filter(x => x.id !== a); })]; }
+  if (t === "pack") { const p = packRec(a); if (!p) return []; return [["✎ Düzenle", () => editPack(a)], ["+ Ekstra iş yaz", () => extraWork(p.client, "", a)], ["↻ Yeni dönem başlat", () => renewPack(a)], del(() => { trashPut("pack", p); db.packs = db.packs.filter(x => x.id !== a); })]; }
+  if (t === "tm") { const m = teamRec(a); if (!m) return []; return [["✎ Düzenle", () => editTeam(a)], ["+ Ödeme kaydı", () => editWork(a)], del(() => { trashPut("team", m); db.team = db.team.filter(x => x.id !== a); })]; }
+  if (t === "tw") { const m = teamRec(a), w = m?.works?.find(x => x.id === b); if (!w) return []; return [["✎ Düzenle", () => editWork(a, b)], del(() => { trashPut("twork", w, { team: a }); m.works = m.works.filter(x => x.id !== b); })]; }
+  if (t === "ctr") { const c = (db.contracts || []).find(x => x.id === a); if (!c) return []; return [["✎ Düzenle", () => editContract(a)], ["⤓ PDF indir", () => contractPdf(a)], del(() => { trashPut("contract", c); db.contracts = db.contracts.filter(x => x.id !== a); })]; }
   if (t === "pst") { const p = postRec(a); if (!p) return []; return [["🗓 Günler ve ayarlar", () => editPost(a)], ["+ İçerik ekle", () => addPostItems(a)], [p.off ? "▶ Devam ettir" : "⏸ Duraklat", () => pausePost(a)], del(() => { trashPut("post", p); db.posts = db.posts.filter(x => x.id !== a); })]; }
   if (t === "psi") { const p = postRec(a), it = p?.items.find(x => x.id === b); if (!it) return []; return [[it.ready ? "○ Edit bitmedi yap" : "✓ Edit bitti yap", () => togglePostItem(a, b)], ["✎ Adını değiştir", () => askModal("İçerik adı", [["ps_t", "İçerik", it.title]], () => { const v = fv("ps_t"); if (!v) return false; it.title = v; })], del(() => { trashPut("postitem", it, { post: a }); p.items = p.items.filter(x => x.id !== b); })]; }
   if (t === "pln") { const p = db.plans.find(x => x.id === a); if (!p) return []; return [["✎ Adını değiştir", () => askModal("Müşteri adı", [["pl_c", "Müşteri adı", p.client]], () => { const c = fv("pl_c"); if (!c) return false; p.client = c; })], del(() => { trashPut("plan", p); db.plans = db.plans.filter(x => x.id !== a); })]; }
@@ -1226,7 +1397,7 @@ function ctxItems(ref) {
   if (t === "blk") { const pg = curPage(), bl = pg.blocks.find(x => x.id === a); if (!bl) return []; return [["⧉ Çoğalt", () => dupBlock(a)], del(() => { trashPut("block", bl, { page: pg.id, at: pg.blocks.indexOf(bl) }); pg.blocks = pg.blocks.filter(x => x.id !== a); if (!pg.blocks.length) pg.blocks.push({ id: uid(), type: "p", text: "" }); })]; }
   if (t === "ev") {
     const e = db.events.find(x => x.id === a); if (!e) return [];
-    return [["✎ Düzenle", () => editEvent(a)], ["⧉ Çoğalt", () => { db.events.push({ ...e, id: uid() }); save(); }], ["🔗 Link ekle", () => addLinkPrompt(a)], [onCal(e) ? "🙈 Ajandada gösterme" : "📅 Ajandada göster", () => { e.showCal = !onCal(e); save(); }],
+    return [["✎ Düzenle", () => editEvent(a)], ["⧉ Çoğalt", () => { db.events.push({ ...JSON.parse(JSON.stringify(e)), id: uid() }); save(); }], ["🔗 Link ekle", () => addLinkPrompt(a)], ...(e.price ? [["💳 Ödeme planı", () => editParts(a)]] : []), [onCal(e) ? "🙈 Ajandada gösterme" : "📅 Ajandada göster", () => { e.showCal = !onCal(e); save(); }],
       ...(e.price ? [[e.pay === "ok" ? "○ Ödenmedi yap" : "✓ Ödendi yap", () => cyclePay(a)]] : []),
       ["🗑 Sil", () => { trashPut("event", e); db.events = db.events.filter(x => x.id !== a); save(); }, "danger"]];
   }
@@ -1256,6 +1427,7 @@ addEventListener("scroll", closeCtx, true);
 
 // ---------- BAŞLAT ----------
 setTimeout(runReminders, 5000);
+setTimeout(pollApprovals, 7000);
 setTimeout(runPosts, 6000); // önce eşitleme bitsin
 try { const bk = JSON.parse(localStorage.getItem("ajanda-yedekler") || "[]"), seen = new Set();
   const clean = bk.filter(b => { const k = b.date + (b.label || ""); if (seen.has(k)) return false; seen.add(k); return true; });

@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="tr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex,nofollow"><meta name="referrer" content="no-referrer"><meta name="theme-color" content="#0E0F12">
+<title>Video onayı</title><link rel="icon" href="icon.svg">
+<style>
+*{box-sizing:border-box}body{margin:0;min-height:100vh;background:#0E0F12;color:#E8E8EA;font:16px/1.5 -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;display:flex;align-items:center;justify-content:center;padding:20px}
+main{width:100%;max-width:440px}.m{color:#9A9DA7;font-size:14px}h1{font-size:24px;margin:4px 0 2px;overflow-wrap:anywhere;line-height:1.25}
+a.v,button{display:block;width:100%;padding:15px;border-radius:12px;border:0;font:inherit;font-weight:600;text-align:center;text-decoration:none;cursor:pointer;margin-top:12px}
+a.v{background:#1E2129;color:#E8E8EA;border:1px solid #33363F;margin-top:20px}.ok{background:#5BD68A;color:#08210F}.fx{background:transparent;color:#E8E8EA;border:1px solid #33363F}
+textarea{width:100%;margin-top:14px;padding:12px;border-radius:12px;border:1px solid #33363F;background:#16181D;color:inherit;font:inherit;resize:vertical}
+button:disabled{opacity:.5}:focus-visible{outline:2px solid #8DB8F5;outline-offset:2px}.h{font-size:13px;margin-top:6px}[hidden]{display:none!important}.err{color:#F07A7A;font-size:14px;margin-top:10px}
+</style></head><body><main id="a"><div class="m" id="br"></div><h1 id="ti"></h1><div class="m" id="cl"></div>
+<a class="v" id="vid" target="_blank" rel="noopener noreferrer">▶ Videoyu izle</a><div class="m h" id="host"></div>
+<div id="act"><button class="ok" id="bo">✓ Onaylıyorum</button><button class="fx" id="bf">Düzeltme istiyorum</button></div>
+<div id="fx" hidden><textarea id="nt" rows="5" maxlength="1200" aria-label="Düzeltmeler" placeholder="Nelerin değişmesini istiyorsunuz? Dakikasını da yazarsanız daha hızlı düzeltilir. Örn: 0:12 yazı yanlış."></textarea><button class="ok" id="bs">Düzeltmeyi gönder</button><button class="fx" id="bg">Geri</button></div>
+<div id="done" hidden><p id="dt"></p><a class="v" id="wa" target="_blank" rel="noopener noreferrer" hidden>WhatsApp'tan da haber ver</a></div><div class="err" id="er" role="alert"></div></main>
+<script>
+const $=i=>document.getElementById(i);let d=null,sent=false;
+try{d=JSON.parse(new TextDecoder().decode(Uint8Array.from(atob(location.hash.slice(1).replace(/-/g,"+").replace(/_/g,"/")),c=>c.charCodeAt(0))))}catch{}
+if(!d||!/^ajo[a-f0-9]{32}$/.test(d.t||"")||!/^https?:\/\//i.test(d.u||"")){$("ti").textContent="Bu link geçersiz";$("cl").textContent="Linkin tamamını kopyaladığınızdan emin olun ya da yeni link isteyin.";["vid","act"].forEach(i=>$(i).hidden=true)}
+else{$("br").textContent=d.a||"Video onayı";$("ti").textContent=d.i||"Video";$("cl").textContent=[d.b,d.r>1?d.r+". sürüm":""].filter(Boolean).join(" · ");$("vid").href=d.u;try{$("host").textContent="Video şurada açılır: "+new URL(d.u).hostname}catch{}}
+async function send(v,n){if(sent)return;$("er").textContent="";document.querySelectorAll("button").forEach(b=>b.disabled=true);
+ try{const r=await fetch("https://ntfy.sh/",{method:"POST",body:JSON.stringify({topic:d.t,message:JSON.stringify({v,n})})});if(!r.ok)throw 0;sent=true}catch{$("er").textContent="Gönderilemedi. İnternetinizi kontrol edip tekrar deneyin.";document.querySelectorAll("button").forEach(b=>b.disabled=false);return}
+ $("act").hidden=$("fx").hidden=true;$("done").hidden=false;$("dt").textContent=v==="ok"?"✓ Onayınız iletildi. Teşekkürler!":"✓ Düzeltme isteğiniz iletildi. Teşekkürler!";
+ const w=String(d.w||"").replace(/\D/g,"");if(w.length>9){$("wa").href="https://wa.me/"+w+"?text="+encodeURIComponent((v==="ok"?"Onaylıyorum: ":"Düzeltme istiyorum: ")+(d.i||"")+(n?"\n"+n:""));$("wa").hidden=false}}
+$("bo").onclick=()=>send("ok","");$("bf").onclick=()=>{$("act").hidden=true;$("fx").hidden=false;$("nt").focus()};$("bg").onclick=()=>{$("fx").hidden=true;$("act").hidden=false};
+$("bs").onclick=()=>{const n=$("nt").value.trim();if(!n){$("er").textContent="Önce neyin değişmesini istediğinizi yazın.";return $("nt").focus()}send("fix",n)};
+</script></body></html>

@@ -238,3 +238,16 @@ main{flex:1;overflow:auto;padding:20px 24px 40px}
   #nav button[data-badge]:after{right:8px;top:2px;transform:none}
 }
 .pit .sub,.cpb>.sub{color:var(--mu);font-size:12.5px}
+/* üretim, ekip, ödeme planı, sözleşme */
+.fg{display:grid;grid-template-columns:1fr 1fr;gap:0 8px}.fg .full{grid-column:1/-1}.fg>*{min-width:0}.fg .l{color:var(--mu);font-size:12.5px;margin-bottom:10px}
+.sheet .l{color:var(--mu);font-size:13px}
+.kb{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px;align-items:start}
+.kbc{background:var(--s1);border:1px solid var(--ln);border-radius:12px;padding:10px;min-height:80px}
+.kbc h4{margin:0 0 8px;font-size:13px;font-weight:600}.kbc h4 span{color:var(--mu);font-weight:400}
+.jc{background:var(--s2);border-radius:10px;padding:10px;margin-bottom:8px;cursor:pointer;overflow-wrap:anywhere}.jc b{font-weight:600;font-size:13.5px}.jc .sub{color:var(--mu);font-size:12px}
+.jc .pill{font-size:11px;padding:2px 8px;white-space:normal}.jn{margin-top:6px;padding:6px 8px;border-radius:8px;background:var(--bg);font-size:12.5px;white-space:pre-wrap}
+.jb{display:flex;flex-wrap:wrap;gap:5px;margin-top:8px}.jb button{padding:5px 9px;font-size:12px;border-radius:7px}.jb .btn2{background:#2A2E38}
+.prow{display:grid;grid-template-columns:22px minmax(0,1fr) 92px 132px 28px;gap:6px;align-items:center;margin-bottom:6px}.prow input{padding:8px;min-width:0}
+.pdfdoc .pcl{margin:0 0 9px}.pdfdoc .pcl b{font-size:12px}.pdfdoc .pcl p{margin:2px 0 0;font-size:11.5px;color:#333}
+.pdfdoc .psig{display:grid;grid-template-columns:1fr 1fr;gap:40px;margin-top:26px}.pdfdoc .psig div{border-top:1px solid #111;padding-top:6px;min-height:70px}.pdfdoc .psig b,.pdfdoc .psig span{display:block}.pdfdoc .psig span{color:#777;font-size:10.5px}
+@media (max-width:760px){.kb{grid-template-columns:1fr}.kbc.bos{display:none}.prow{grid-template-columns:22px minmax(0,1fr) 92px 28px}.prow input[type=date]{grid-column:2/4;order:5}}
