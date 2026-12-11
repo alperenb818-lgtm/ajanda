@@ -6,7 +6,7 @@ input,select,textarea{font:inherit;color:var(--tx);background:var(--s1);border:1
 input:focus,select:focus,textarea:focus{border-color:#3A3E48}
 #app{display:flex;height:100%}
 #nav{width:200px;border-right:1px solid var(--ln);padding:16px 10px;display:flex;flex-direction:column;gap:2px;flex-shrink:0}
-.brand{font-weight:600;letter-spacing:3px;padding:4px 10px 18px}
+.brand{padding:6px 10px 18px;line-height:0}.brand svg{display:block;width:auto}
 #nav button{display:flex;gap:10px;align-items:center;padding:8px 10px;border-radius:8px;color:#A6A9B2;text-align:left}
 #nav button.on{background:var(--s2);color:#fff}
 #nav button span{width:20px;text-align:center}
